@@ -1,0 +1,131 @@
+import { useEffect } from 'react';
+import { fmtTime } from './lib/format';
+import { useMarket } from './state/market';
+import { useNotifications } from './state/notifications';
+import { applySettingsToDocument, useSettings } from './state/settings';
+import { useUi } from './state/ui';
+import { ArticleModal } from './components/ArticleModal';
+import { Clocks } from './components/Clocks';
+import { CommandBar } from './components/CommandBar';
+import { NotificationCenter, Toasts } from './components/Toasts';
+import { TickerTape } from './components/TickerTape';
+import { SettingsContent } from './panels/SettingsPanel';
+import { MobileShell } from './workspace/MobileShell';
+import { Workspace } from './workspace/Workspace';
+import { openPanel, useIsMobile } from './workspace/controller';
+
+function Logo() {
+  return (
+    <div className="logo" aria-label="ATLAS Terminal">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2 22 12 12 22 2 12Z" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M12 7 17 12 12 17 7 12Z" fill="currentColor" />
+      </svg>
+      <span>ATLAS</span>
+    </div>
+  );
+}
+
+function Header() {
+  const status = useMarket((s) => s.status);
+  const latency = useMarket((s) => s.latencyMs);
+  const unread = useNotifications((s) => s.unread);
+  const statusLabel = status === 'open' ? `接続中${latency != null ? `（${latency}ms）` : ''}` : status === 'connecting' ? '接続しています…' : '切断';
+  return (
+    <header className="header">
+      <Logo />
+      <span className="badge demo" title="価格・ニュースはシミュレーションです">
+        DEMO
+      </span>
+      <CommandBar />
+      <Clocks />
+      <span className={`conn ${status}`} title={statusLabel} aria-label={statusLabel} role="status" />
+      <button
+        className="icon-btn"
+        onClick={() => {
+          useUi.getState().setNotificationsOpen(true);
+          useNotifications.getState().markRead();
+        }}
+        aria-label={`通知（未読 ${unread} 件）`}
+        title="通知"
+      >
+        🔔{unread > 0 && <span className="count">{unread > 99 ? '99+' : unread}</span>}
+      </button>
+      <button className="icon-btn" onClick={() => openPanel('help')} aria-label="ヘルプ" title="ヘルプ・コマンド一覧">
+        ?
+      </button>
+      <button className="icon-btn" onClick={() => useUi.getState().setSettingsOpen(true)} aria-label="設定" title="設定">
+        ⚙
+      </button>
+    </header>
+  );
+}
+
+function StatusBar() {
+  const status = useMarket((s) => s.status);
+  const llm = useMarket((s) => s.llm);
+  const lastTick = useMarket((s) => s.lastTickAt);
+  return (
+    <footer className="statusbar">
+      <span className="warn hide-sm">デモモード: 価格・ニュースはシミュレーションです。投資判断には使用しないでください。</span>
+      <span className="warn show-sm">デモ（シミュレーション）・投資判断には使用不可</span>
+      <span className="hide-sm">AI: {llm ? 'Claude 接続' : '簡易モード（API キー未設定）'}</span>
+      <span className="hide-sm">配信: {status === 'open' ? 'リアルタイム' : status === 'connecting' ? '再接続中' : '停止'}</span>
+      {lastTick > 0 && <span className="hide-sm num">最終更新 {fmtTime(lastTick)}</span>}
+      <span style={{ marginLeft: 'auto' }}>ATLAS Terminal MVP v0.1</span>
+    </footer>
+  );
+}
+
+function SettingsDialog() {
+  const open = useUi((s) => s.settingsOpen);
+  const setOpen = useUi((s) => s.setSettingsOpen);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, setOpen]);
+  if (!open) return null;
+  return (
+    <div className="modal-backdrop" onClick={() => setOpen(false)}>
+      <div className="modal" style={{ padding: 0 }} role="dialog" aria-modal="true" aria-label="設定" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
+          <b>設定</b>
+          <span style={{ flex: 1 }} />
+          <button className="icon-btn" onClick={() => setOpen(false)} aria-label="閉じる">
+            ✕
+          </button>
+        </div>
+        <SettingsContent />
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const theme = useSettings((s) => s.theme);
+  const scheme = useSettings((s) => s.scheme);
+  const motion = useSettings((s) => s.motion);
+  const fontSize = useSettings((s) => s.fontSize);
+  const mobile = useIsMobile();
+
+  useEffect(() => {
+    applySettingsToDocument(useSettings.getState());
+  }, [theme, scheme, motion, fontSize]);
+
+  return (
+    <div className="app">
+      <Header />
+      <TickerTape />
+      {mobile ? <MobileShell /> : <Workspace />}
+      <StatusBar />
+      <Toasts />
+      <ArticleModal />
+      <NotificationCenter />
+      <SettingsDialog />
+    </div>
+  );
+}

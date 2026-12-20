@@ -32,6 +32,7 @@ export interface SimulatorOptions {
 const TRADING_YEAR_SEC = 252 * 6.5 * 3600;
 /** 平均回帰の強さ：定常状態の対数価格の標準偏差を日次ボラの 0.7 倍に保つ */
 const MR_DENOM = 2 * 0.7 ** 2;
+const MINUTE_HISTORY_DAYS = 3;
 const DAY_MS = 86_400_000;
 const USDJPY = 152;
 
@@ -134,7 +135,8 @@ export class MarketSimulator extends EventEmitter implements MarketDataSource {
     const nowMs = this.now();
     const nowSec = Math.floor(nowMs / 1000);
     const todayStart = dayStart(nowSec);
-    const yStart = todayStart - 86400;
+    // 1 分足は直近 3 日 + 当日分を生成（BarSeries の保持上限 4 日以内）
+    const yStart = todayStart - MINUTE_HISTORY_DAYS * 86400;
     const minuteSimSec = 60 * this.speed;
     const minuteK = (minuteSimSec * 252) / (MR_DENOM * TRADING_YEAR_SEC);
 
@@ -171,13 +173,20 @@ export class MarketSimulator extends EventEmitter implements MarketDataSource {
       const dailyVolume = baseDailyVolume(inst);
       const bars = new BarSeries();
 
-      // --- 前日 00:00 UTC から現在までの 1 分足 ---
+      // --- 数日前 00:00 UTC から現在までの 1 分足 ---
       let price = inst.basePrice * Math.exp(this.rng.normal() * dailyVol * 0.5);
       let anchor = price;
       const firstOpen = price;
+      const skipWeekends = inst.assetClass !== 'crypto';
       for (let t = yStart; t <= nowSec; t += 60) {
-        if (t === todayStart) {
-          anchor = price * Math.exp(correlated(loadings, 0) * dailyVol * 0.8);
+        // 過去の土日は休場扱い（当日分はライブ配信と同じく 24 時間生成）
+        if (skipWeekends && t < todayStart) {
+          const dow = new Date(t * 1000).getUTCDay();
+          if (dow === 0 || dow === 6) continue;
+        }
+        if (t > yStart && t % 86400 === 0) {
+          // 日替わりで基準価格を動かす（日次ファクターで銘柄間に相関）
+          anchor = price * Math.exp(correlated(loadings, (t - todayStart) / 86400) * dailyVol * 0.8);
         }
         const open = price;
         const ret = -minuteK * Math.log(price / anchor) + minuteSigma * this.rng.normal();
@@ -188,7 +197,7 @@ export class MarketSimulator extends EventEmitter implements MarketDataSource {
         const d = inst.decimals;
         bars.minute.push({ time: t, open: roundTo(open, d), high: roundTo(hi, d), low: roundTo(lo, d), close: roundTo(price, d), volume: Math.round(vol) });
       }
-      // 1 分足から前日・当日の日足を作る
+      // 1 分足から直近数日の日足を作る
       for (const b of bars.minute) {
         const t = dayStart(b.time);
         const last = bars.daily[bars.daily.length - 1];

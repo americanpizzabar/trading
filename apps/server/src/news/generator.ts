@@ -115,8 +115,16 @@ export class DemoNewsGenerator {
     this.byId = new Map(instruments.map((i) => [i.id, i]));
   }
 
+  /** 直近の見出し（同じ見出しが短時間に繰り返し出ないようにする） */
+  private readonly recent: string[] = [];
+
   next(): GeneratedNews {
-    return this.rng.chance(0.55) ? this.company() : this.macro();
+    const draw = () => (this.rng.chance(0.55) ? this.company() : this.macro());
+    let g = draw();
+    for (let i = 0; i < 10 && this.recent.includes(g.article.headline); i++) g = draw();
+    this.recent.push(g.article.headline);
+    if (this.recent.length > 40) this.recent.shift();
+    return g;
   }
 
   private company(): GeneratedNews {
