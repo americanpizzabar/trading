@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { NewsArticle } from '@atlas/shared';
-import { api } from '../lib/api';
+import { api, apiUrl } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { useNews } from '../state/news';
 import { useUi } from '../state/ui';
@@ -43,6 +43,7 @@ export function ArticleModal() {
               <span>{a.source}</span>
               {a.urgency !== 'NORMAL' && <span className="badge flash">{a.urgency === 'FLASH' ? 'FLASH' : '速報'}</span>}
               {a.demo && <span className="badge demo">DEMO 記事</span>}
+              {a.source === 'EDINET' && <span className="badge disclosure">開示書類</span>}
               <span style={{ marginLeft: 'auto' }} />
               <SentimentBar value={a.sentiment} />
               <button className="icon-btn" onClick={close} aria-label="閉じる">
@@ -69,6 +70,26 @@ export function ArticleModal() {
                 {a.tickers.map((t) => (
                   <TickerChip key={t} id={t} />
                 ))}
+              </div>
+            )}
+            {a.url && (
+              <p>
+                <a href={apiUrl(a.url)} target="_blank" rel="noreferrer noopener" style={{ color: 'var(--info)' }}>
+                  {a.source === 'EDINET' ? '提出書類（PDF）を開く' : '元の記事を開く'}
+                </a>
+              </p>
+            )}
+            {a.source === 'EDINET' && (
+              <div className="src-attr">
+                出典：EDINET閲覧（提出）サイト（
+                <a href="https://disclosure2.edinet-fsa.go.jp/" target="_blank" rel="noreferrer noopener">
+                  https://disclosure2.edinet-fsa.go.jp/
+                </a>
+                ）。
+                <a href="https://www.digital.go.jp/resources/open_data/public_data_license_v1.0" target="_blank" rel="noreferrer noopener">
+                  公共データ利用規約（PDL1.0）
+                </a>
+                に基づき、見出し・要約は本アプリで加工して作成しています。
               </div>
             )}
             <div className="dim" style={{ fontSize: 10.5, marginTop: 12 }}>

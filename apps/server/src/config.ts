@@ -9,7 +9,27 @@ export interface Config {
   newsIntervalMs: [number, number];
   staticDir: string | null;
   llm: LlmSettings;
+  /** 実データ（外部 API）の設定 */
+  realData: RealDataSettings;
+  /** デモ（生成）ニュースを流すか */
+  demoNews: boolean;
 }
+
+export interface RealDataSettings {
+  /** ATLAS_REAL_DATA=on で有効。無効時はすべてシミュレーション */
+  enabled: boolean;
+  /** Coinbase Exchange の公開 API（キー不要）。ATLAS_COINBASE=off で無効 */
+  coinbase: boolean;
+  jquantsApiKey: string | null;
+  fredApiKey: string | null;
+  edinetApiKey: string | null;
+  /** FRED の第三者著作物の系列（S&P 500・日経平均など）を使う。個人利用に限る */
+  fredPersonalSeries: boolean;
+}
+
+const str = (v: string | undefined) => (v && v.trim() !== '' ? v.trim() : null);
+const on = (v: string | undefined) => ['on', 'true', '1', 'yes'].includes((v ?? '').toLowerCase());
+const off = (v: string | undefined) => ['off', 'false', '0', 'no'].includes((v ?? '').toLowerCase());
 
 const int = (v: string | undefined, def: number) => {
   const n = Number(v);
@@ -34,5 +54,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       assistantModel: env.ATLAS_ASSISTANT_MODEL ?? DEFAULT_MODEL,
       enrichModel: env.ATLAS_ENRICH_MODEL ?? DEFAULT_MODEL,
     },
+    realData: {
+      enabled: on(env.ATLAS_REAL_DATA),
+      coinbase: !off(env.ATLAS_COINBASE),
+      jquantsApiKey: str(env.JQUANTS_API_KEY),
+      fredApiKey: str(env.FRED_API_KEY),
+      edinetApiKey: str(env.EDINET_API_KEY),
+      fredPersonalSeries: on(env.ATLAS_FRED_PERSONAL_SERIES),
+    },
+    demoNews: !off(env.ATLAS_DEMO_NEWS),
   };
 }

@@ -1,4 +1,5 @@
 import type { ClientMessage, ServerMessage } from '@atlas/shared';
+import { API_BASE } from './api';
 import { getUserId } from './user';
 
 // WebSocket クライアント（仕様書 11.2）
@@ -143,6 +144,8 @@ export class WsClient {
 }
 
 const wsUrl = (() => {
+  // API サーバーが別の場所にある場合は、その URL の http(s) を ws(s) に置き換える
+  if (API_BASE) return `${API_BASE.replace(/^http/, 'ws')}/ws`;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}/ws`;
 })();

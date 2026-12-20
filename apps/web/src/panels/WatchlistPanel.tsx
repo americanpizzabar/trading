@@ -5,6 +5,7 @@ import { arrow, dirClass, flag, fmtPct, fmtPrice, fmtSigned, fmtVolume } from '.
 import { useQuote } from '../state/market';
 import { useSettings } from '../state/settings';
 import { Flash } from '../components/Flash';
+import { SourceTag } from '../components/SourceTag';
 import { LinkPicker } from '../components/LinkPicker';
 import { Sparkline } from '../components/Sparkline';
 import { SymbolPicker } from '../components/SymbolPicker';
@@ -67,6 +68,7 @@ function Row({
           <span className="code">
             <span style={{ marginRight: 4 }}>{flag(inst.country)}</span>
             {displayTicker(inst)}
+            <SourceTag id={inst.id} />
           </span>
           <span className="nm">{inst.nameJa}</span>
         </div>

@@ -3,10 +3,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { WebSocket } from 'ws';
 import type { ServerMessage } from '@atlas/shared';
-import { buildApp, createServices, stopServices, type Services } from './app';
+import { buildApp, createServices, startServices, stopServices, type Services } from './app';
 import { Assistant } from './assistant/assistant';
 import { loadConfig } from './config';
 import { HeuristicEnricher } from './news/enrich';
+import { fakeFetch, waitFor } from './providers/testing';
 import { INSTRUMENTS } from '@atlas/shared';
 
 process.env.NODE_ENV = 'test';
@@ -38,6 +39,21 @@ describe('REST API', () => {
     expect(detail.quote.id).toBe('7203.T');
     expect(detail.fundamentals.financials).toHaveLength(10);
     expect((await app.inject('/v1/instruments/NOPE')).statusCode).toBe(404);
+  });
+
+  it('lists data sources: everything simulated by default, real providers shown as disabled', async () => {
+    const info = (await app.inject('/v1/sources')).json();
+    expect(info.realData).toBe(false);
+    expect(info.instruments).toEqual({});
+    expect(info.providers.map((p: { id: string; state: string }) => [p.id, p.state])).toEqual([
+      ['coinbase', 'disabled'],
+      ['jquants', 'disabled'],
+      ['fred', 'disabled'],
+      ['edinet', 'disabled'],
+      ['sim', 'ok'],
+    ]);
+    expect((await app.inject('/v1/instruments/BTCUSD')).json().source).toMatchObject({ provider: 'sim', kind: 'sim' });
+    expect((await app.inject('/v1/disclosures/S100AAAA/pdf')).statusCode).toBe(404);
   });
 
   it('serves bars with validation', async () => {
@@ -178,5 +194,46 @@ describe('Assistant with Claude (mocked client)', () => {
     expect(lastMsg.content.map((b: { tool_use_id: string }) => b.tool_use_id)).toEqual(['tu_1', 'tu_2']);
     const quotesResult = JSON.parse(lastMsg.content[0].content);
     expect(quotesResult[0].id).toBe('NKY');
+  });
+});
+
+describe('Real data mode', () => {
+  it('serves provider quotes, labels sources and leaves demo mode', async () => {
+    const realConfig = loadConfig({
+      ATLAS_SEED: '5',
+      ATLAS_LLM: 'off',
+      ATLAS_STATIC_DIR: '/nonexistent',
+      ATLAS_REAL_DATA: 'on',
+      ATLAS_COINBASE: 'off',
+      FRED_API_KEY: 'fred-test-key',
+    });
+    const fetch = fakeFetch((url) => {
+      if (url.pathname !== '/fred/series/observations') return undefined;
+      const rows = url.searchParams.get('series_id') === 'DEXJPUS' ? [['2026-12-16', '153.10'], ['2026-12-17', '154.20']] : [['2026-12-17', '1.5']];
+      return { body: { observations: rows.map(([date, value]) => ({ date, value })) } };
+    });
+    const s = createServices(realConfig, Date.now, { fetch });
+    const realApp = await buildApp(realConfig, s);
+    try {
+      startServices(s);
+      await waitFor(() => s.market.getQuote('USDJPY')?.last === 154.2);
+      const health = (await realApp.inject('/v1/health')).json();
+      expect(health.demo).toBe(false);
+      const info = (await realApp.inject('/v1/sources')).json();
+      expect(info.realData).toBe(true);
+      expect(info.instruments.USDJPY).toMatchObject({ provider: 'fred', kind: 'eod', closeOnly: true });
+      expect(info.providers.find((p: { id: string }) => p.id === 'fred')).toMatchObject({ instruments: expect.arrayContaining(['USDJPY']) });
+      expect(JSON.stringify(info)).not.toContain('fred-test-key');
+      const quote = (await realApp.inject('/v1/quotes?ids=USDJPY')).json()[0];
+      expect(quote).toMatchObject({ last: 154.2, prevClose: 153.1 });
+      // 日次データの銘柄に分足はない
+      expect((await realApp.inject('/v1/bars/USDJPY?interval=5m')).json()).toEqual([]);
+      expect((await realApp.inject('/v1/bars/USDJPY?interval=1d')).json()).toHaveLength(2);
+      // シミュレーションの銘柄はそのまま
+      expect((await realApp.inject('/v1/bars/7203.T?interval=5m')).json().length).toBeGreaterThan(0);
+    } finally {
+      stopServices(s);
+      await realApp.close();
+    }
   });
 });

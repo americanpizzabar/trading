@@ -5,11 +5,13 @@ import type {
   AssistantResponse,
   Bar,
   BarInterval,
+  DataSourcesInfo,
   EarningsEvent,
   EconomicEvent,
   Fundamentals,
   HeatmapNode,
   Instrument,
+  InstrumentSource,
   MarketSentiment,
   NewsArticle,
   Quote,
@@ -18,6 +20,15 @@ import type {
   WorldMarket,
 } from '@atlas/shared';
 import { getUserId } from './user';
+
+/**
+ * API サーバーの URL。フロントエンドとサーバーを別の場所に置く場合（例: フロントは Vercel）に
+ * ビルド時の環境変数 VITE_ATLAS_API_URL で指定する。未設定なら同じオリジン。
+ */
+export const API_BASE = (import.meta.env.VITE_ATLAS_API_URL ?? '').trim().replace(/\/+$/, '');
+
+/** サーバー内のパス（/v1/...）を API サーバーの URL に変換する。外部 URL はそのまま */
+export const apiUrl = (path: string) => (path.startsWith('/v1/') ? `${API_BASE}${path}` : path);
 
 export class ApiError extends Error {
   constructor(
@@ -32,7 +43,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('x-atlas-user', getUserId());
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const res = await fetch(path, { ...init, headers });
+  const res = await fetch(apiUrl(path), { ...init, headers });
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   let data: unknown = null;
@@ -72,8 +83,9 @@ export const api = {
   quotes: (ids?: string[]) => request<Quote[]>(`/v1/quotes${qs({ ids: ids?.join(',') })}`),
   bars: (id: string, interval: BarInterval, limit = 500) =>
     request<Bar[]>(`/v1/bars/${encodeURIComponent(id)}${qs({ interval, limit })}`),
+  sources: () => request<DataSourcesInfo>('/v1/sources'),
   instrument: (id: string) =>
-    request<{ instrument: Instrument; quote: Quote | null; fundamentals: Fundamentals | null }>(
+    request<{ instrument: Instrument; quote: Quote | null; source?: InstrumentSource; fundamentals: Fundamentals | null }>(
       `/v1/instruments/${encodeURIComponent(id)}`,
     ),
   news: (q: NewsQuery = {}) => request<NewsArticle[]>(`/v1/news${qs({ ...q })}`),

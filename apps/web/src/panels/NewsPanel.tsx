@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { displayTicker, getInstrument, type NewsArticle, type Region } from '@atlas/shared';
 import { fmtTime } from '../lib/format';
 import { useNews } from '../state/news';
+import { useRealData } from '../state/sources';
 import { useUi } from '../state/ui';
 import { useWorkspace } from '../state/workspace';
 import { LinkPicker } from '../components/LinkPicker';
@@ -28,6 +29,7 @@ const REGIONS: Array<[Region | 'ALL', string]> = [
 ];
 
 function NewsRow({ a, expanded, onToggle }: { a: NewsArticle; expanded: boolean; onToggle: () => void }) {
+  const real = useRealData();
   const arrival = useNews((s) => s.arrivals[a.id]);
   const fresh = arrival != null && Date.now() - arrival < 2500;
   const headline = a.headlineJa ?? a.headline;
@@ -49,6 +51,16 @@ function NewsRow({ a, expanded, onToggle }: { a: NewsArticle; expanded: boolean;
         {a.urgency === 'FLASH' && <span className="badge flash">FLASH</span>}
         {a.urgency === 'BREAKING' && <span className="badge breaking">速報</span>}
         <span>{a.source}</span>
+        {a.source === 'EDINET' && (
+          <span className="badge disclosure" title="金融庁 EDINET の法定開示書類（実データ）">
+            開示
+          </span>
+        )}
+        {real && a.demo && (
+          <span className="badge demo" title="シミュレーションで生成した記事です">
+            DEMO
+          </span>
+        )}
         {a.language === 'en' && <span className="badge">EN</span>}
         {a.enrichedBy === 'llm' && (
           <span className="badge ai" title="Claude による翻訳・要約・タグ付け">

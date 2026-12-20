@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PROVIDER_LABEL, sourceOf, useSource, useSources } from '../state/sources';
+import { SourceTag } from '../components/SourceTag';
 import {
   AreaSeries,
   BarSeries,
@@ -172,6 +174,9 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
   const { symbol, link, setSymbol, setLink } = useLinkedSymbol(cfg, update, '7203.T');
   const inst = getInstrument(symbol);
   const decimals = inst?.decimals ?? 2;
+  const source = useSource(symbol);
+  // 日次データの銘柄（J-Quants・FRED など）には分足がない
+  const dailyOnlyIntraday = source.dailyOnly && cfg.interval !== '1d' && cfg.interval !== '1w';
   const theme = useSettings((s) => s.theme);
   const scheme = useSettings((s) => s.scheme);
 
@@ -554,7 +559,9 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
       const last = bars[bars.length - 1];
       if (!last) return;
       const b = bucketOf(q.ts, interval);
-      let delta = rt.lastVol == null ? 0 : q.volume - rt.lastVol;
+      // 実データの出来高は 24 時間累計や日次値のため、差分を足の出来高として積み上げない
+      const simulated = sourceOf(useSources.getState().info, symbol).kind === 'sim';
+      let delta = rt.lastVol == null || !simulated ? 0 : q.volume - rt.lastVol;
       if (delta < 0) delta = 0;
       rt.lastVol = q.volume;
       if (b < last.time) return;
@@ -563,7 +570,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
         last.high = Math.max(last.high, q.last);
         last.low = Math.min(last.low, q.last);
         last.close = q.last;
-        last.volume = interval === '1d' ? q.volume : last.volume + delta;
+        last.volume = interval === '1d' && simulated ? q.volume : last.volume + delta;
         bar = last;
       } else {
         bar = { time: b, open: q.last, high: q.last, low: q.last, close: q.last, volume: delta };
@@ -713,6 +720,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
               {inst ? displayTicker(inst) : symbol}
             </span>
             <span className="muted">{inst?.nameJa}</span>
+            <SourceTag id={symbol} />
             <span className="dim">· {INTERVALS.find(([iv]) => iv === cfg.interval)?.[1]}</span>
             {lb && (
               <span className="num">
@@ -798,6 +806,16 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
           </div>
         </div>
         {tool !== 'none' && <div className="chart-hint">{tool === 'hline' ? 'チャートをクリックして水平線を引く（Esc で解除）' : 'クリックした価格でアラートを設定'}</div>}
+        {dailyOnlyIntraday && (
+          <div className="chart-notice">
+            <div>
+              この銘柄は {PROVIDER_LABEL[source.provider] ?? source.provider} の日次データ（{source.closeOnly ? '終値のみ' : '日足'}）のため、分足・時間足はありません。
+            </div>
+            <button className="btn active" onClick={() => update({ interval: '1d' })}>
+              日足で表示
+            </button>
+          </div>
+        )}
         {error && <div className="empty">チャートを読み込めませんでした: {error}</div>}
         {!data && !error && <div className="empty">読み込み中…</div>}
       </div>

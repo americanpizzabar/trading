@@ -75,6 +75,17 @@ export class NewsService extends EventEmitter {
     return article;
   }
 
+  /**
+   * 外部の実データ（開示情報など）の記事を配信する。価格インパクト・LLM 付加は行わない。
+   * silent=true は起動時の取り込み用（配信イベントを出さない）。重複は無視して false を返す。
+   */
+  publishExternal(article: NewsArticle, opts: { silent?: boolean } = {}): boolean {
+    if (this.deps.store.get(article.id)) return false;
+    this.deps.store.add(article);
+    if (!opts.silent) this.emit('news', { event: 'new', article } satisfies NewsEvent);
+    return true;
+  }
+
   private applyEffects(effects: PriceEffect[]): void {
     for (const e of effects) this.deps.market.applyImpulse(e.instrumentId, e.pct);
   }

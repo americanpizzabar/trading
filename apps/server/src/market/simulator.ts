@@ -14,6 +14,10 @@ export interface MarketDataSource extends EventEmitter {
   getBars(id: string, interval: BarInterval, limit?: number): Bar[];
   /** ニュース等のイベントによる価格インパクト（シミュレーター専用、実データでは no-op） */
   applyImpulse(id: string, pct: number, durationSec?: number): void;
+  /** 平均日次出来高（直近 20 日、当日除く） */
+  averageDailyVolume(id: string): number | null;
+  /** 出来高倍率の正規化係数（当日の経過割合。日次・24 時間出来高のデータでは 1） */
+  volumeFraction(id: string): number;
   start(): void;
   stop(): void;
 }
@@ -389,6 +393,10 @@ export class MarketSimulator extends EventEmitter implements MarketDataSource {
     const past = daily.slice(-21, -1);
     if (past.length === 0) return null;
     return past.reduce((a, b) => a + b.volume, 0) / past.length;
+  }
+
+  volumeFraction(_id: string): number {
+    return this.dayFraction();
   }
 
   /** 当日の経過割合（出来高倍率の正規化用） */

@@ -7,6 +7,7 @@ import { useMarket } from '../state/market';
 import { useNews } from '../state/news';
 import { useNotifications } from '../state/notifications';
 import { useSettings } from '../state/settings';
+import { useSources } from '../state/sources';
 
 // 起動時のデータ読込とリアルタイム配信の接続
 
@@ -28,6 +29,7 @@ async function loadSnapshots() {
     useNews.getState().load(),
     useCalendar.getState().load(),
     useNotifications.getState().loadAlerts(),
+    useSources.getState().load(),
   ]);
 }
 
@@ -91,6 +93,8 @@ export function startRealtime(): void {
   ws.subscribe(['quote:*', 'news', 'calendar']);
   ws.connect();
   void loadSnapshots();
+  // 提供元の状態（読み込み中 → 稼働中、エラーなど）を定期的に更新する
+  setInterval(() => void useSources.getState().load(), 30_000);
   api
     .health()
     .then((h) => useMarket.getState().setLlm(h.llm))

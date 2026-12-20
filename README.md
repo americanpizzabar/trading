@@ -4,8 +4,10 @@
 
 - 仕様書: [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
 - MVP のアーキテクチャ判断: [docs/adr/0001-mvp-architecture.md](docs/adr/0001-mvp-architecture.md)
+- 実データ対応の判断: [docs/adr/0002-real-data-providers.md](docs/adr/0002-real-data-providers.md)
 
-> **デモモード**: 現在の MVP の価格・ニュース・経済指標・決算はすべてシミュレーションです。画面には常に `DEMO` を表示しています。投資判断には使用しないでください。
+> **デモモード（既定）**: 既定では価格・ニュース・経済指標・決算はすべてシミュレーションで、画面に `DEMO` と表示します。
+> `ATLAS_REAL_DATA=on` で起動すると、一部の銘柄・開示情報を公開 API の実データに切り替えます（下記「実データを使う」）。その場合もシミュレーションの銘柄・記事には `SIM` / `DEMO` を表示します。投資判断には使用しないでください。
 
 ## MVP の機能（仕様書フェーズ 1）
 
@@ -49,6 +51,37 @@ ant auth login   # または ANTHROPIC_API_KEY を設定
 - 既定モデルは `claude-opus-5-5`。安全分類器による拒否時は、サーバー側フォールバック（`fallbacks: "default"`）で代替モデルに切り替わります。
 - 有効かどうかは画面下部のステータスバー（`AI: Claude 接続` / `AI: 簡易モード`）で確認できます。
 
+### 実データを使う
+
+`ATLAS_REAL_DATA=on` で起動すると、次の公開 API から実データを取得します。キーがない提供元は無効のままで、その銘柄はシミュレーションを続けます。画面右上のバッジ（`実データ＋DEMO`）を押すと、提供元ごとの状態・対象銘柄・出典を確認できます。
+
+| 提供元 | 対象 | 必要な設定 | 備考 |
+|---|---|---|---|
+| [Coinbase Exchange](https://docs.cdp.coinbase.com/exchange/) | BTC・ETH・SOL・XRP（対ドル） | 不要 | リアルタイム（WebSocket。つながらない場合は 5 秒ごとの REST 取得）。前日比は 24 時間前比 |
+| [J-Quants](https://jpx-jquants.com/)（JPX 総研） | 日本株 30 銘柄・TOPIX | `JQUANTS_API_KEY` | 日足のみ。無料プランは約 12 週間遅れ。プラン外の銘柄はシミュレーションに戻す |
+| [FRED](https://fred.stlouisfed.org/docs/api/fred/)（セントルイス連銀） | ドル円・ユーロドル・ポンドドル・豪ドル、クロス円 3 種、米 10 年・2 年金利、WTI・ブレント・天然ガス | `FRED_API_KEY` | 日次・終値のみ。公表まで数日遅れる系列がある |
+| [EDINET](https://disclosure2.edinet-fsa.go.jp/)（金融庁） | 日本株 30 銘柄の法定開示（有報・臨時報告書・大量保有・TOB など） | `EDINET_API_KEY` | 10 分ごとに取得し、ニュース欄に「開示」として表示。書類 PDF はサーバー経由で開く（キーはブラウザに渡さない） |
+
+```bash
+ATLAS_REAL_DATA=on JQUANTS_API_KEY=... FRED_API_KEY=... EDINET_API_KEY=... npm run start
+```
+
+- API キーはサーバーの環境変数だけに置きます。リポジトリや `.env` をコミットしないでください（`.env` は `.gitignore` 済み）。
+- HTTP プロキシ経由で外部に出る環境では、Node.js の `fetch` にプロキシを使わせるため `NODE_USE_ENV_PROXY=1` を付けてください。
+- 日経平均・S&P 500 などの指数、米国株、欧州・アジア指数、金・銀・銅、日本・ドイツ金利、USDCNH、ニュース記事（開示以外）、経済・決算カレンダー、財務指標は引き続きシミュレーションです。
+- **利用条件**: 各 API の利用規約に従ってください。特に J-Quants は契約プランの範囲での利用、FRED は第三者が権利を持つ系列（S&P 500・日経平均など）を権利者の許諾なしに個人利用以外で使えません（このため既定では使わず、`ATLAS_FRED_PERSONAL_SERIES=on` で個人利用として有効化）。FRED と EDINET は画面に出典表示が必要で、データソース画面と記事に表示しています。
+- Bloomberg・日経電子版・Yahoo! ファイナンスなどの Web サイトからの取得（スクレイピング）は、利用規約・著作権の点で行いません。
+
+### Web とサーバーを別の場所に置く（Vercel など）
+
+Web（`apps/web`）だけを Vercel などに置く場合は、API サーバーを別に動かし、Web のビルド時に URL を指定します。
+
+```bash
+VITE_ATLAS_API_URL=https://atlas-api.example.com npm run build --workspace @atlas/web
+```
+
+WebSocket は同じホストの `wss://.../ws` に接続します。サーバーの CORS はすべてのオリジンを許可しています。
+
 ### 環境変数
 
 | 変数 | 既定値 | 説明 |
@@ -64,6 +97,14 @@ ant auth login   # または ANTHROPIC_API_KEY を設定
 | `ATLAS_ASSISTANT_MODEL` | `claude-opus-5-5` | AI アシスタントのモデル |
 | `ATLAS_ENRICH_MODEL` | `claude-opus-5-5` | ニュース付加処理のモデル |
 | `ATLAS_API` | `http://127.0.0.1:8787` | 開発モードで Vite がプロキシする API の URL |
+| `ATLAS_REAL_DATA` | `off` | `on` で実データの提供元を有効にする |
+| `ATLAS_COINBASE` | `on` | `off` で Coinbase（暗号資産）を使わない |
+| `JQUANTS_API_KEY` | 未設定 | J-Quants API v2 の API キー（日本株・TOPIX） |
+| `FRED_API_KEY` | 未設定 | FRED API のキー（為替・米国債利回り・原油） |
+| `EDINET_API_KEY` | 未設定 | EDINET API v2 のキー（開示書類） |
+| `ATLAS_FRED_PERSONAL_SERIES` | `off` | `on` で FRED の第三者著作物の系列（S&P 500・NY ダウ・ナスダック 100・日経平均）も使う。**個人利用に限る** |
+| `ATLAS_DEMO_NEWS` | `on` | `off` でシミュレーションのニュースを流さない（開示ニュースだけにする） |
+| `VITE_ATLAS_API_URL` | 未設定 | Web のビルド時に指定する API サーバーの URL（未設定なら同じオリジン） |
 
 ## コマンドバーの例
 
@@ -85,7 +126,8 @@ ant auth login   # または ANTHROPIC_API_KEY を設定
 ```
 packages/shared/   サーバーと Web で共有する型・銘柄マスタ・テクニカル指標・コマンド/スクリーナー式パーサー
 apps/server/       Fastify の REST API（/v1/*）と WebSocket（/ws）
-  src/market/      価格シミュレーター、足の集計、分析（ヒートマップ・世界市場・センチメント・スクリーナー）
+  src/market/      価格シミュレーター、実データとの切り替え（hybrid）、足の集計、分析（ヒートマップ・世界市場・センチメント・スクリーナー）
+  src/providers/   実データの提供元（Coinbase・J-Quants・FRED・EDINET）
   src/news/        ニュース生成・保存・付加処理（Claude / 辞書）
   src/calendar/    経済指標・決算カレンダー
   src/alerts/      アラート判定
@@ -101,18 +143,18 @@ docs/              仕様書・ADR
 ## テスト
 
 ```bash
-npm test            # Vitest（指標計算・コマンドパーサー・シミュレーター・ニュース・アラート・API）
+npm test            # Vitest（指標計算・コマンドパーサー・シミュレーター・ニュース・アラート・API・実データの提供元）
 npm run typecheck   # 全ワークスペースの型チェック
 ```
 
 ## まだ実装していないもの
 
 - ログイン・課金、クラウドへの設定同期（現在はブラウザの localStorage に保存）
-- 実データフィードへの接続、データの永続化（現在はインメモリで、再起動で消える）
+- 実データは一部のみ（上記）。ニュース記事・経済指標・決算・財務データの実データ化、データの永続化（現在はインメモリで、再起動で消える）
 - トレンドライン・フィボナッチなどの描画ツール（現在は水平線とアラート線のみ）
 - パネルの別ウィンドウ化、英語 UI
 - フェーズ 2 以降の機能（板・歩み値、オプション分析、ポートフォリオ、バックテスト、発注など）
 
 ## 免責
 
-本ソフトウェアは開発中のデモです。表示されるデータはすべて架空であり、実在の市場・企業の情報ではありません。投資助言を目的としたものではありません。
+本ソフトウェアは開発中のデモです。既定のデモモードで表示されるデータはすべて架空であり、実在の市場・企業の情報ではありません。実データを有効にした場合も、取得元の遅延・欠損・誤りがありえます。投資助言を目的としたものではありません。

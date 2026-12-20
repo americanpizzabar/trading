@@ -8,6 +8,8 @@ import { useCalendar } from '../state/calendar';
 import { useSettings } from '../state/settings';
 import { useUi } from '../state/ui';
 import { Flash } from '../components/Flash';
+import { SourceTag, sourceTitle } from '../components/SourceTag';
+import { useRealData, useSource } from '../state/sources';
 import { LinkPicker } from '../components/LinkPicker';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { openPanel, usePanelConfig, useLinkedSymbol } from '../workspace/controller';
@@ -110,6 +112,8 @@ export function DetailPanel({ panel }: { panel: PanelHandle }) {
   const { symbol, link, setSymbol, setLink } = useLinkedSymbol(cfg, update, '7203.T');
   const inst = getInstrument(symbol);
   const q = useQuote(symbol);
+  const real = useRealData();
+  const src = useSource(symbol);
   const [fund, setFund] = useState<Fundamentals | null>(null);
   const articles = useNews((s) => s.articles);
   const earnings = useCalendar((s) => s.earnings);
@@ -179,6 +183,13 @@ export function DetailPanel({ panel }: { panel: PanelHandle }) {
             </div>
           </div>
         </div>
+        {real && (
+          <div className="dim" style={{ fontSize: 10.5, marginTop: 6 }}>
+            <SourceTag id={symbol} /> {sourceTitle(src, q?.ts)}
+            {src.provider === 'coinbase' && '。前日比・始値・高値・安値・出来高は直近 24 時間の値'}
+            {inst.assetClass === 'equity' && '。時価総額・PER などの指標と業績はデモ用の参考値'}
+          </div>
+        )}
 
         <div className="kv" style={{ marginTop: 12 }}>
           <div>

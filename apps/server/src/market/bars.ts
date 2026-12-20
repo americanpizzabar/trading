@@ -63,7 +63,12 @@ export class BarSeries {
   }
 }
 
-function upsert(bars: Bar[], bucket: number, price: number, volumeDelta: number): void {
+/**
+ * 最新の足を更新するか、新しい足を追加する。
+ * openFromPrevClose=true（シミュレーター）では新しい足を前の足の終値から始め、
+ * false（実データの約定）では最初の約定価格から始める。
+ */
+export function upsert(bars: Bar[], bucket: number, price: number, volumeDelta: number, openFromPrevClose = true): void {
   const last = bars[bars.length - 1];
   if (last && last.time === bucket) {
     last.close = price;
@@ -71,7 +76,7 @@ function upsert(bars: Bar[], bucket: number, price: number, volumeDelta: number)
     if (price < last.low) last.low = price;
     last.volume += volumeDelta;
   } else if (!last || bucket > last.time) {
-    const open = last ? last.close : price;
+    const open = last && openFromPrevClose ? last.close : price;
     bars.push({
       time: bucket,
       open,

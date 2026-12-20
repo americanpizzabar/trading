@@ -4,7 +4,9 @@ import { useMarket } from './state/market';
 import { useNotifications } from './state/notifications';
 import { applySettingsToDocument, useSettings } from './state/settings';
 import { useUi } from './state/ui';
+import { useSources } from './state/sources';
 import { ArticleModal } from './components/ArticleModal';
+import { DataSourcesDialog } from './components/DataSourcesDialog';
 import { Clocks } from './components/Clocks';
 import { CommandBar } from './components/CommandBar';
 import { NotificationCenter, Toasts } from './components/Toasts';
@@ -26,6 +28,31 @@ function Logo() {
   );
 }
 
+/** データの出所を示すバッジ（クリックでデータソース画面） */
+function DataBadge() {
+  const info = useSources((s) => s.info);
+  const open = () => useSources.getState().setDialogOpen(true);
+  if (!info?.realData) {
+    return (
+      <button className="badge demo badge-btn" onClick={open} title="価格・ニュースはシミュレーションです（クリックで詳細）">
+        DEMO
+      </button>
+    );
+  }
+  const live = info.providers.filter((p) => p.id !== 'sim' && p.instruments.length > 0);
+  const errors = info.providers.some((p) => p.state === 'error');
+  const n = Object.keys(info.instruments).length;
+  return (
+    <button
+      className={`badge badge-btn ${errors ? 'warn' : 'live'}`}
+      onClick={open}
+      title={`実データ: ${live.map((p) => p.name).join('・') || '読み込み中'}（${n} 銘柄）。その他はシミュレーション。クリックで詳細`}
+    >
+      実データ＋DEMO
+    </button>
+  );
+}
+
 function Header() {
   const status = useMarket((s) => s.status);
   const latency = useMarket((s) => s.latencyMs);
@@ -34,9 +61,7 @@ function Header() {
   return (
     <header className="header">
       <Logo />
-      <span className="badge demo" title="価格・ニュースはシミュレーションです">
-        DEMO
-      </span>
+      <DataBadge />
       <CommandBar />
       <Clocks />
       <span className={`conn ${status}`} title={statusLabel} aria-label={statusLabel} role="status" />
@@ -65,10 +90,20 @@ function StatusBar() {
   const status = useMarket((s) => s.status);
   const llm = useMarket((s) => s.llm);
   const lastTick = useMarket((s) => s.lastTickAt);
+  const real = useSources((s) => s.info?.realData ?? false);
   return (
     <footer className="statusbar">
-      <span className="warn hide-sm">デモモード: 価格・ニュースはシミュレーションです。投資判断には使用しないでください。</span>
-      <span className="warn show-sm">デモ（シミュレーション）・投資判断には使用不可</span>
+      {real ? (
+        <>
+          <span className="warn hide-sm">一部のみ実データ（LIVE・終値表示の銘柄）。SIM 表示の銘柄・DEMO 記事・カレンダーはシミュレーションです。</span>
+          <span className="warn show-sm">一部のみ実データ・他はシミュレーション</span>
+        </>
+      ) : (
+        <>
+          <span className="warn hide-sm">デモモード: 価格・ニュースはシミュレーションです。投資判断には使用しないでください。</span>
+          <span className="warn show-sm">デモ（シミュレーション）・投資判断には使用不可</span>
+        </>
+      )}
       <span className="hide-sm">AI: {llm ? 'Claude 接続' : '簡易モード（API キー未設定）'}</span>
       <span className="hide-sm">配信: {status === 'open' ? 'リアルタイム' : status === 'connecting' ? '再接続中' : '停止'}</span>
       {lastTick > 0 && <span className="hide-sm num">最終更新 {fmtTime(lastTick)}</span>}
@@ -126,6 +161,7 @@ export function App() {
       <ArticleModal />
       <NotificationCenter />
       <SettingsDialog />
+      <DataSourcesDialog />
     </div>
   );
 }

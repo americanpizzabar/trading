@@ -14,7 +14,7 @@ import {
 } from '@atlas/shared';
 import { Rng } from '../lib/rng';
 import type { NewsStore } from '../news/store';
-import type { MarketSimulator } from './simulator';
+import type { MarketDataSource } from './simulator';
 
 // マーケット分析（ヒートマップ、世界市場、センチメント、スクリーナー、ファンダメンタルズ）
 
@@ -33,7 +33,7 @@ const NET_MARGIN: Record<string, number> = {
 
 export class MarketAnalytics {
   constructor(
-    private readonly market: MarketSimulator,
+    private readonly market: MarketDataSource,
     private readonly news: NewsStore,
     private readonly now: () => number = Date.now,
   ) {}
@@ -121,16 +121,19 @@ export class MarketAnalytics {
 
   screenerRows(): ScreenerRow[] {
     const since = this.now() - 24 * 3_600_000;
-    const frac = this.market.dayFraction();
-    return this.market.instruments.map((inst) => {
+    const rows: ScreenerRow[] = [];
+    for (const inst of this.market.instruments) {
       const q = this.market.getQuote(inst.id);
+      // 実データの初回取得前など、価格がまだない銘柄は対象外
+      if (!q) continue;
+      const frac = this.market.volumeFraction(inst.id);
       const daily = this.market.getBars(inst.id, '1d', 260);
       const closes = daily.map((b) => b.close);
       const r = rsi(closes, 14);
       const high52 = Math.max(...daily.slice(-252).map((b) => b.high));
       const avgVol = this.market.averageDailyVolume(inst.id);
-      const last = q?.last ?? inst.basePrice;
-      return {
+      const last = q.last;
+      rows.push({
         instrumentId: inst.id,
         symbol: inst.symbol,
         nameJa: inst.nameJa,
@@ -138,17 +141,18 @@ export class MarketAnalytics {
         sector: inst.sector ?? null,
         assetClass: inst.assetClass,
         last,
-        changePct: q?.changePct ?? 0,
+        changePct: q.changePct,
         per: inst.per ?? null,
         pbr: inst.pbr ?? null,
         dividendYield: inst.dividendYield ?? null,
         marketCapUsdBn: inst.marketCapUsdBn ?? null,
         rsi14: round2(r[r.length - 1] ?? null),
-        volumeRatio: avgVol && q ? round2(q.volume / (avgVol * frac)) : null,
+        volumeRatio: avgVol ? round2(q.volume / (avgVol * frac)) : null,
         newsSentiment: this.news.averageSentiment(inst.id, since),
         distFrom52wHigh: Number.isFinite(high52) && high52 > 0 ? round2((last / high52 - 1) * 100) : null,
-      };
-    });
+      });
+    }
+    return rows;
   }
 
   screen(conditions: ScreenerCondition[], sort?: { field: keyof ScreenerRow; dir: 'asc' | 'desc' }, limit = 100): ScreenerRow[] {
@@ -195,8 +199,9 @@ export class MarketAnalytics {
       dividendYield: inst.dividendYield ?? null,
       roe: inst.per && inst.pbr ? round2((inst.pbr / inst.per) * 100) : null,
       eps: inst.per ? round2(inst.basePrice / inst.per) : null,
-      week52High: Math.max(...daily.map((b) => b.high)),
-      week52Low: Math.min(...daily.map((b) => b.low)),
+      // 日足が未取得（実データの初回読み込み中など）の場合は現在値で代用する
+      week52High: daily.length > 0 ? Math.max(...daily.map((b) => b.high)) : last,
+      week52Low: daily.length > 0 ? Math.min(...daily.map((b) => b.low)) : last,
       financials: years,
     };
   }

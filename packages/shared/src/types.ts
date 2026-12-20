@@ -76,6 +76,51 @@ export interface Bar {
   volume: number;
 }
 
+// ---------- データソース（実データ / シミュレーション） ----------
+
+export type DataProviderId = 'sim' | 'coinbase' | 'jquants' | 'fred' | 'edinet';
+
+/** 価格データの種類: sim = シミュレーション, realtime = リアルタイム, eod = 日次（終値ベース・遅延あり） */
+export type QuoteSourceKind = 'sim' | 'realtime' | 'eod';
+
+export interface InstrumentSource {
+  provider: DataProviderId;
+  kind: QuoteSourceKind;
+  /** 日足のみ提供（分足なし） */
+  dailyOnly: boolean;
+  /** 終値のみ（始値・高値・安値・出来高なし） */
+  closeOnly: boolean;
+  /** 提供元での識別子（系列 ID・銘柄コードなど） */
+  ref?: string;
+  /** 利用条件などの注記（例: 個人利用に限る） */
+  note?: string;
+}
+
+export type ProviderState = 'disabled' | 'starting' | 'ok' | 'degraded' | 'error';
+
+export interface ProviderStatus {
+  id: DataProviderId;
+  name: string;
+  description: string;
+  state: ProviderState;
+  /** 状態の補足（エラー内容など） */
+  message: string | null;
+  lastUpdate: number | null;
+  /** 実データで配信中の銘柄 ID */
+  instruments: string[];
+  /** 画面に表示が必要な出典・注記 */
+  attribution: string | null;
+  termsUrl: string | null;
+}
+
+export interface DataSourcesInfo {
+  /** 実データの提供元が 1 つでも有効か */
+  realData: boolean;
+  providers: ProviderStatus[];
+  /** シミュレーション以外の銘柄の提供元（記載のない銘柄はシミュレーション） */
+  instruments: Record<string, InstrumentSource>;
+}
+
 export type NewsUrgency = 'FLASH' | 'BREAKING' | 'NORMAL';
 
 export interface NewsArticle {

@@ -13,6 +13,7 @@ import {
   searchInstruments,
   type AssistantMessage,
   type BarInterval,
+  type NewsArticle,
   type Region,
   type ScreenerCondition,
   type ScreenerRow,
@@ -24,16 +25,23 @@ import { CalendarService } from './calendar/calendar';
 import type { Config } from './config';
 import { Rng } from './lib/rng';
 import { MarketAnalytics } from './market/analytics';
+import { HybridMarketData } from './market/hybrid';
 import { MarketSimulator } from './market/simulator';
 import { HeuristicEnricher } from './news/enrich';
 import { DemoNewsGenerator } from './news/generator';
 import { ClaudeEnricher } from './news/llm-enricher';
 import { NewsService, type NewsEvent } from './news/service';
 import { NewsStore } from './news/store';
+import type { MarketProvider, ProviderBase } from './providers/base';
+import type { EdinetProvider } from './providers/edinet';
+import type { FetchFn } from './providers/http';
+import { buildProviders } from './providers/index';
 import { WsHub } from './ws/hub';
 
 export interface Services {
-  market: MarketSimulator;
+  /** 実データとシミュレーションを銘柄ごとに切り替えるマーケットデータ */
+  market: HybridMarketData;
+  edinet: EdinetProvider | null;
   newsStore: NewsStore;
   news: NewsService;
   calendar: CalendarService;
@@ -42,17 +50,34 @@ export interface Services {
   assistant: Assistant;
   hub: WsHub;
   llmEnabled: boolean;
+  demoNews: boolean;
   startedAt: number;
 }
 
-export function createServices(config: Config, now: () => number = Date.now): Services {
+export interface ServiceOverrides {
+  /** 外部 API 呼び出し（テスト用） */
+  fetch?: FetchFn;
+  /** 価格データの提供元を差し替える（テスト用） */
+  marketProviders?: MarketProvider[];
+}
+
+export function createServices(config: Config, now: () => number = Date.now, overrides: ServiceOverrides = {}): Services {
   const rng = new Rng(config.seed);
-  const market = new MarketSimulator(INSTRUMENTS, {
+  const sim = new MarketSimulator(INSTRUMENTS, {
     seed: config.seed,
     speed: config.simSpeed,
     respectMarketHours: config.respectMarketHours,
     now,
   });
+  // ニュースより先に価格の提供元を決める（EDINET の配信先は後で NewsService に結び付ける）
+  let publishNews: (a: NewsArticle, o: { silent: boolean }) => boolean = () => false;
+  const real = buildProviders(config.realData, {
+    publishNews: (a, o) => publishNews(a, o),
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+  const marketProviders = overrides.marketProviders ?? real.market;
+  const statusOnly: ProviderBase[] = overrides.marketProviders ? real.statusOnly.filter((p) => p.id === 'edinet') : real.statusOnly;
+  const market = new HybridMarketData(sim, marketProviders, statusOnly, now);
   const newsStore = new NewsStore();
   const heuristic = new HeuristicEnricher(INSTRUMENTS);
   const claude = createClaudeClient(config.llm);
@@ -66,7 +91,8 @@ export function createServices(config: Config, now: () => number = Date.now): Se
     rng: new Rng(config.seed + 2),
     intervalMs: config.newsIntervalMs,
   });
-  news.seedHistory(40, 12, now());
+  publishNews = (a, o) => news.publishExternal(a, o);
+  if (config.demoNews) news.seedHistory(40, 12, now());
   const calendar = new CalendarService({
     rng: new Rng(config.seed + 3),
     instruments: INSTRUMENTS,
@@ -78,7 +104,7 @@ export function createServices(config: Config, now: () => number = Date.now): Se
   const alerts = new AlertEngine(now);
   const assistant = new Assistant({ market, news: newsStore, calendar, analytics, now }, heuristic, claude, config.llm.assistantModel);
   const hub = new WsHub({
-    welcome: () => ({ type: 'welcome', serverTime: now(), demo: true, llm: claude !== null }),
+    welcome: () => ({ type: 'welcome', serverTime: now(), demo: !market.dataSources().realData, llm: claude !== null }),
     snapshot: (id) => market.getQuote(id),
     allQuoteIds: () => INSTRUMENTS.map((i) => i.id),
   });
@@ -96,17 +122,32 @@ export function createServices(config: Config, now: () => number = Date.now): Se
   calendar.on('earnings', (event) => hub.broadcast('calendar', { type: 'earnings', event }));
   alerts.on('fire', (f) => hub.sendToUser(f.userId, { type: 'alert', trigger: f.trigger }));
 
-  return { market, newsStore, news, calendar, analytics, alerts, assistant, hub, llmEnabled: claude !== null, startedAt: now() };
+  return {
+    market,
+    edinet: real.edinet,
+    newsStore,
+    news,
+    calendar,
+    analytics,
+    alerts,
+    assistant,
+    hub,
+    llmEnabled: claude !== null,
+    demoNews: config.demoNews,
+    startedAt: now(),
+  };
 }
 
 export function startServices(s: Services): void {
   s.market.start();
-  s.news.start();
+  s.edinet?.start();
+  if (s.demoNews) s.news.start();
   s.calendar.start();
 }
 
 export function stopServices(s: Services): void {
   s.market.stop();
+  s.edinet?.stop();
   s.news.stop();
   s.calendar.stop();
   s.hub.close();
@@ -161,11 +202,14 @@ export async function buildApp(config: Config, s: Services): Promise<FastifyInst
 
   app.get('/v1/health', async () => ({
     ok: true,
-    demo: true,
+    demo: !s.market.dataSources().realData,
     llm: s.llmEnabled,
     connections: s.hub.connectionCount,
     uptimeSec: Math.round((Date.now() - s.startedAt) / 1000),
   }));
+
+  // ---- データソース（実データ / シミュレーション） ----
+  app.get('/v1/sources', async () => s.market.dataSources());
 
   // ---- 銘柄・価格 ----
   app.get('/v1/instruments', async () => INSTRUMENTS);
@@ -180,7 +224,7 @@ export async function buildApp(config: Config, s: Services): Promise<FastifyInst
     const { id } = req.params as { id: string };
     const instrument = getInstrument(id);
     if (!instrument) return notFound(reply, `unknown instrument: ${id}`);
-    return { instrument, quote: s.market.getQuote(id) ?? null, fundamentals: s.analytics.fundamentals(id) };
+    return { instrument, quote: s.market.getQuote(id) ?? null, source: s.market.sourceOf(id), fundamentals: s.analytics.fundamentals(id) };
   });
 
   app.get('/v1/quotes', async (req) => {
@@ -218,6 +262,25 @@ export async function buildApp(config: Config, s: Services): Promise<FastifyInst
   app.get('/v1/news/:id', async (req, reply) => {
     const article = s.newsStore.get((req.params as { id: string }).id);
     return article ?? notFound(reply);
+  });
+
+  // ---- 開示書類（EDINET）: API キーをサーバー内に留めて PDF を中継する ----
+  app.get('/v1/disclosures/:docID/pdf', async (req, reply) => {
+    const { docID } = req.params as { docID: string };
+    if (!s.edinet) return notFound(reply, '開示書類の取得は無効です');
+    try {
+      const res = await s.edinet.fetchPdf(docID);
+      if (!res) return notFound(reply, `書類が見つかりません: ${docID}`);
+      const body = Buffer.from(await res.arrayBuffer());
+      return reply
+        .header('content-type', 'application/pdf')
+        .header('content-disposition', `inline; filename="${docID}.pdf"`)
+        .header('cache-control', 'private, max-age=86400')
+        .send(body);
+    } catch (err) {
+      req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'edinet pdf failed');
+      return reply.code(502).send({ error: '書類の取得に失敗しました' });
+    }
   });
 
   // ---- カレンダー ----
