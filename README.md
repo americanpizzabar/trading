@@ -24,7 +24,7 @@
 
 ## 動かし方
 
-必要なもの: Node.js 20 以上（22 推奨）
+必要なもの: Node.js 22
 
 ```bash
 npm install
