@@ -72,6 +72,10 @@ ATLAS_REAL_DATA=on JQUANTS_API_KEY=... FRED_API_KEY=... EDINET_API_KEY=... npm r
 - **利用条件**: 各 API の利用規約に従ってください。特に J-Quants は契約プランの範囲での利用、FRED は第三者が権利を持つ系列（S&P 500・日経平均など）を権利者の許諾なしに個人利用以外で使えません（このため既定では使わず、`ATLAS_FRED_PERSONAL_SERIES=on` で個人利用として有効化）。FRED と EDINET は画面に出典表示が必要で、データソース画面と記事に表示しています。
 - Bloomberg・日経電子版・Yahoo! ファイナンスなどの Web サイトからの取得（スクレイピング）は、利用規約・著作権の点で行いません。
 
+### Google Cloud Run で公開する
+
+`Dockerfile`（API サーバーとビルド済みの Web を 1 つのコンテナにまとめる）と、無料枠向けの設定でデプロイするスクリプト `deploy/cloud-run.sh` を用意しています。手順・無料枠の目安・注意点は [docs/deploy-cloud-run.md](docs/deploy-cloud-run.md) を参照してください。
+
 ### Web とサーバーを別の場所に置く（Vercel など）
 
 Web（`apps/web`）だけを Vercel などに置く場合は、API サーバーを別に動かし、Web のビルド時に URL を指定します。
