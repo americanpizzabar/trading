@@ -1,6 +1,6 @@
 # ATLAS Terminal（仮称）
 
-世界の金融ニュースと市場データを 1 つの画面に集め、トレーダーが使う分析の道具を、**無料のデータだけで** 自分のパソコンに再現するアプリです。
+世界の金融ニュースと市場データを 1 つの画面に集め、トレーダーが使う分析の道具を、**無料のデータだけで** 再現するアプリです。
 
 - ニュースは **Bloomberg** の公開 RSS から取り込みます（見出しと概要。英語。ブラウザー内蔵の翻訳で日本語にできます）
 - プロ仕様の有料 API は使いません。必要なものはすべて 0 円です
@@ -8,11 +8,21 @@
 
 | 文書 | 内容 |
 |---|---|
-| [docs/SPECIFICATION.md](docs/SPECIFICATION.md) | 仕様書（v0.2）。何ができて、何が無料では手に入らないか |
-| [docs/deploy-cloud-run.md](docs/deploy-cloud-run.md) | 外出先やスマートフォンから見るために、Google Cloud の無料枠で動かす手順 |
+| [docs/deploy-vercel.md](docs/deploy-vercel.md) | Vercel のページで使う手順。インストールは不要で、スマートフォンからも使える |
+| [docs/deploy-cloud-run.md](docs/deploy-cloud-run.md) | サーバーごと Google Cloud の無料枠で動かす手順（Claude に答えさせたい場合など） |
+| [docs/SPECIFICATION.md](docs/SPECIFICATION.md) | 仕様書（v0.3）。何ができて、何が無料では手に入らないか |
 | [docs/adr/](docs/adr/) | 設計の判断と理由 |
 
-## 始め方（0 円）
+## 使い方は 2 通り（どちらも 0 円）
+
+| | Vercel のページを開く | 自分のパソコンで動かす |
+|---|---|---|
+| 準備 | [パスワードを 1 つ設定する](docs/deploy-vercel.md)（設定するまではデモ） | Node.js を入れて、下のコマンドを実行する |
+| スマートフォン・外出先 | 使える | 同じネットワークの中だけ |
+| アラートの保存 | 端末に残る | サーバーを止めると消える |
+| Claude に答えさせる（任意・有料） | できない | できる |
+
+## 自分のパソコンで動かす
 
 必要なもの: [Node.js](https://nodejs.org/) 22.12 以上
 
@@ -30,7 +40,7 @@ npm start                # http://127.0.0.1:8787 をブラウザーで開く
 
 ### 実データを増やす
 
-無料のキーを登録し、`.env` に書いて起動し直すと、実データの銘柄が増えます。右上のバッジ（`実データ＋DEMO`）を押すと、提供元ごとの状態・対象・出典を確認できます。
+無料のキーを登録し、`.env` に書いて起動し直すと、実データの銘柄が増えます。左上のバッジ（`実データ＋DEMO`）を押すと、提供元ごとの状態・対象・出典を確認できます。
 
 | 提供元 | 実データになるもの | キー | 補足 |
 |---|---|---|---|
@@ -69,7 +79,7 @@ ATLAS_PASSWORD=12文字以上のパスワード
 ```
 
 - パスワードがないまま外から開けるようにすると、実データは自動で止まり、架空の値だけになります
-- この接続は暗号化されません。自宅など、信頼できるネットワークだけで使ってください。外出先から使う場合は [Cloud Run](docs/deploy-cloud-run.md) を使ってください
+- この接続は暗号化されません。自宅など、信頼できるネットワークだけで使ってください。外出先から使う場合は [Vercel](docs/deploy-vercel.md) か [Cloud Run](docs/deploy-cloud-run.md) を使ってください
 - 自分のパソコンの前に中継サーバー（リバースプロキシ）を置く場合も、必ず `ATLAS_PASSWORD` を設定してください。中継すると、サーバーからは自分のパソコンの中からの接続に見えるためです
 
 ### AI アシスタント（任意・有料）
@@ -115,10 +125,11 @@ ant auth login                # サインインして、.env に ATLAS_LLM=on �
 ## 設定
 
 `.env`（リポジトリ直下）か環境変数に書きます。両方にある場合は、環境変数を優先します。`.env` は Git に登録されません。
+Vercel では、[環境変数の画面](docs/deploy-vercel.md)に同じ名前で書きます（使えるのは、実データとパスワードの設定だけです）。
 
 | 変数 | 既定値 | 説明 |
 |---|---|---|
-| `ATLAS_REAL_DATA` | `off`（`.env.example` では `on`） | 実データを使う |
+| `ATLAS_REAL_DATA` | `off`（`.env.example` と Vercel では `on`） | 実データを使う |
 | `ATLAS_BLOOMBERG_RSS` | `on` | `off` で Bloomberg のニュースを使わない |
 | `ATLAS_BLOOMBERG_FEEDS` | 6 分野すべて | 取得する分野。例: `markets,economics`（ほかに `technology` `industries` `politics` `crypto`） |
 | `ATLAS_COINBASE` | `on` | `off` で Coinbase を使わない |
@@ -147,38 +158,45 @@ npm run typecheck   # 型チェック
 ```
 
 ```
-packages/shared/   サーバーと画面で共有する型、銘柄、指標の計算、コマンドと条件式の解釈
-apps/server/       Fastify の REST API（/v1/*）と WebSocket（/ws）
-  src/access.ts    使える人の範囲とログイン
+packages/shared/   全体で共有する型、銘柄、指標の計算、コマンドと条件式の解釈
+packages/engine/   価格・ニュースの処理の本体。サーバーでもブラウザーでも動く
   src/providers/   無料データの提供元（Bloomberg・Coinbase・J-Quants・FRED・EDINET）
   src/market/      シミュレーター、実データとの切り替え、足の集計、分析
   src/news/        ニュースの保持、銘柄・話題・センチメントの付与
   src/calendar/    経済指標・決算カレンダー
   src/alerts/      アラートの判定
-  src/assistant/   アシスタント
-  src/ws/          WebSocket の配信
+  src/assistant/   規則で答えるアシスタント
+apps/server/       常時稼働のサーバー。Fastify の REST API（/v1/*）と WebSocket（/ws）
+  src/access.ts    使える人の範囲とログイン
+  src/relay/       Vercel に置く中継サーバー（ログインした人にだけ実データを渡す）
+  src/assistant/   Claude を使うアシスタント
 apps/web/          React の画面
+  src/engine/      ブラウザーの中で packages/engine を動かす部分
   src/panels/      各パネル
   src/workspace/   パネルの配置、銘柄の連動、スマートフォン用の表示
   src/state/       画面の状態
+  vercel.json      Vercel の設定（api/server.js が中継サーバーの入口）
 deploy/            Cloud Run 用のスクリプト
 docs/              仕様書、手順書、設計の記録
 ```
 
-### 画面だけを別の場所に置く
+### サーバーがない場所に画面を置く
 
-画面（`apps/web`）だけを Vercel などに置く場合は、ビルド時に API サーバーの URL を指定します。
+画面（`apps/web/dist`）は、サーバーにつながらなければ、ブラウザーの中で計算してデモを表示します。画面のファイルだけを置いても空にはなりません。
+Vercel では、`npm run build:vercel` が画面と中継サーバーの両方を作ります。中継サーバーは、ログインした人にだけ実データを渡します。仕組みと理由は [ADR 0004](docs/adr/0004-browser-engine-and-relay.md) にあります。
+
+別の場所にあるサーバーにつなぐ場合は、ビルド時に URL を指定します。
 
 ```bash
 VITE_ATLAS_API_URL=https://atlas-api.example.com npm run build --workspace @atlas/web
 ```
 
-この形で使えるのは、**パスワードのない公開サーバー（架空の値だけ）** です。パスワードを設定したサーバーは別のサイトからの接続を断るため、サーバーの URL を直接開いてください（画面も同じ URL で配信しています）。
+この指定で使えるのは、**パスワードのない公開サーバー（架空の値だけ）** です。パスワードを設定したサーバーは別のサイトからの接続を断るため、サーバーの URL を直接開いてください（画面も同じ URL で配信しています）。
 
 ## まだないもの
 
 - 米国株などの実データ、経済指標・決算・財務の実データ（仕様書のフェーズ 2）
-- アラートの保存。今はサーバーを止めると消えます
+- 常時稼働のサーバーでのアラートの保存（止めると消えます）。Vercel のページでは端末に保存します
 - トレンドラインなどの描画ツール、名前を付けた配置の保存
 - ポートフォリオ、バックテスト、3D のグラフ（仕様書のフェーズ 3）
 

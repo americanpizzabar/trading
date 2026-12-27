@@ -1,7 +1,8 @@
 # Google Cloud Run で動かす（無料枠向け）
 
-外出先やスマートフォンから見るために、アプリを Google Cloud Run に置く手順です。
-自分のパソコンだけで使う場合は不要です（[README](../README.md) の手順だけで動きます）。
+アプリをサーバーごと Google Cloud Run に置く手順です。外出先やスマートフォンからも使えます。
+
+**ニュースと価格を見るだけなら、[Vercel で使う](deploy-vercel.md) ほうが簡単です。** カードの登録もコマンドの操作も要りません。Claude に答えさせたい場合や、サーバーを自分で動かしたい場合に、この手順を使ってください。
 
 Cloud Run の URL を開くと、画面も API もそのまま使えます。
 
@@ -78,7 +79,7 @@ PROJECT_ID=あなたのプロジェクトID ./deploy/cloud-run.sh
 - 東京以外に置く場合は、先頭に `REGION=us-central1` のように付けます。東京でも料金は同じです。
 - 終わると URL（`https://atlas-terminal-….run.app`）が表示されます。ブラウザーで開き、手順 3 のパスワードでログインしてください。
 
-右上のバッジ（`実データ＋DEMO`）を押すと、提供元ごとの状態を確認できます。
+左上のバッジ（`実データ＋DEMO`）を押すと、提供元ごとの状態を確認できます。
 
 ## 5. 古いコンテナの自動削除（初回だけ）
 
@@ -105,11 +106,9 @@ gcloud run services delete atlas-terminal --region asia-northeast1
 cd ~/trading && git pull && PROJECT_ID=あなたのプロジェクトID ./deploy/cloud-run.sh
 ```
 
-## Vercel に置いた画面から使う場合
+## Vercel のページとの関係
 
-**パスワードを登録したサーバーには、Vercel の画面からは接続できません。** 別のサイトからの接続を断るためです。Cloud Run の URL を直接開いてください。
-
-パスワードのない公開サーバー（架空の値だけ）に限り、Vercel の環境変数 `VITE_ATLAS_API_URL` に Cloud Run の URL（末尾の `/` なし）を設定して再デプロイすると、Vercel の画面から使えます。
+Vercel のページは、Cloud Run がなくても動きます（[手順](deploy-vercel.md)）。両方を使う場合も、つなぐ必要はありません。Cloud Run に置いたアプリは、Cloud Run の URL を直接開いて使ってください。
 
 ## うまくいかないとき
 
