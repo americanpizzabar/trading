@@ -8,10 +8,11 @@ import { heatColor } from '../lib/color';
 import { dirClass, fmtPct, fmtPrice } from '../lib/format';
 import { useSize } from '../lib/hooks';
 import { useMarket } from '../state/market';
+import { SimMark, SourceTag } from '../components/SourceTag';
 import { openPanel } from '../workspace/controller';
 import type { PanelHandle } from '../workspace/types';
 
-// 世界市場マップ（仕様書 4.6）
+// 世界市場マップ（仕様書 4.5）
 
 const SHORT: Record<string, string> = {
   NKY: '日経平均',
@@ -35,6 +36,8 @@ const LEFT = new Set(['UKX', 'CAC', 'KOSPI', 'SHCOMP', 'HSI', 'TSX', 'SPX', 'NDX
 const NUDGE: Record<string, number> = { UKX: -9, CAC: 9, KOSPI: -12, SHCOMP: 2, HSI: 14, TWSE: 6, DAX: -4, TSX: -30, SPX: 4, NDX: 4, DJI: 4 };
 
 const INDICES = INSTRUMENTS.filter((i): i is Instrument & { geo: NonNullable<Instrument['geo']> } => i.assetClass === 'index' && !!i.geo);
+
+const INDEX_IDS = INDICES.map((i) => i.id);
 
 const REGION_GROUPS: Array<[string, (i: Instrument) => boolean]> = [
   ['アジア・太平洋', (i) => ['JP', 'CN', 'HK', 'KR', 'TW', 'IN', 'AU'].includes(i.country)],
@@ -158,7 +161,10 @@ export function WorldPanel(_props: { panel: PanelHandle }) {
         )}
         {hovered && (
           <div className="world-tip">
-            <div style={{ fontWeight: 600 }}>{hovered.nameJa}</div>
+            <div style={{ fontWeight: 600 }}>
+              {hovered.nameJa}
+              <SourceTag id={hovered.id} />
+            </div>
             <div className="num">
               {fmtPrice(quotes[hovered.id]?.last, hovered.decimals)} <span className={dirClass(quotes[hovered.id]?.changePct)}>{fmtPct(quotes[hovered.id]?.changePct)}</span>
             </div>
@@ -166,6 +172,7 @@ export function WorldPanel(_props: { panel: PanelHandle }) {
           </div>
         )}
         <div className="world-strip">
+          <SimMark ids={INDEX_IDS} />
           {REGION_GROUPS.map(([name, pred]) => {
             const list = INDICES.filter(pred);
             const vals = list.map((i) => quotes[i.id]?.changePct).filter((v): v is number => v != null);

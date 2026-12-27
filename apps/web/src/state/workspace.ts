@@ -3,7 +3,7 @@ import type { LinkColor } from '../workspace/types';
 import type { AppPanelKind } from '../workspace/types';
 import { loadJson, saveJson } from '../lib/user';
 
-// リンクグループ（仕様書 4.1：同じ色のパネルは銘柄が連動）
+// リンクグループ（仕様書 4.12：同じ色のパネルは銘柄が連動）
 
 const KEY = 'atlas.links.v1';
 

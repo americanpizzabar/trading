@@ -1,4 +1,4 @@
-import { getInstrument, searchInstruments, type AssetClass, type Region } from '@atlas/shared';
+import { getInstrument, searchInstruments, type AssetClass, type InstrumentSource, type Region } from '@atlas/shared';
 import type { CalendarService } from '../calendar/calendar';
 import type { MarketAnalytics } from '../market/analytics';
 import type { MarketDataSource } from '../market/simulator';
@@ -13,6 +13,16 @@ export interface ToolContext {
   calendar: CalendarService;
   analytics: MarketAnalytics;
   now: () => number;
+  /** 銘柄の価格データの提供元（省略時はすべてシミュレーションとして扱う） */
+  sourceOf?: (id: string) => InstrumentSource;
+}
+
+/** 値の出所。simulated は動作確認用の架空の値 */
+export type DataKind = 'simulated' | 'realtime' | 'end_of_day';
+
+function dataKind(ctx: ToolContext, id: string): DataKind {
+  const kind = ctx.sourceOf?.(id).kind ?? 'sim';
+  return kind === 'sim' ? 'simulated' : kind === 'eod' ? 'end_of_day' : 'realtime';
 }
 
 const MAJOR_INDICES = ['NKY', 'TPX', 'SPX', 'NDX', 'DJI', 'DAX', 'HSI', 'USDJPY', 'US10Y', 'BTCUSD', 'WTI', 'GOLD'];
@@ -38,16 +48,29 @@ export function quoteSummary(ctx: ToolContext, id: string) {
     low: q.low,
     prevClose: q.prevClose,
     currency: inst.currency,
+    data: dataKind(ctx, id),
+    asOf: fmtTime(q.ts),
   };
 }
 
-export function newsSummary(ctx: ToolContext, opts: { query?: string; instrumentId?: string; hours?: number; limit?: number; minImpact?: number }) {
+export interface NewsSearch {
+  query?: string;
+  instrumentId?: string;
+  hours?: number;
+  limit?: number;
+  minImpact?: number;
+  /** 外部の AI に渡す場合は true（提供元の利用条件で渡せない記事を除く） */
+  forAi?: boolean;
+}
+
+export function newsSummary(ctx: ToolContext, opts: NewsSearch) {
   const items = ctx.news.query({
     q: opts.query,
     instrumentId: opts.instrumentId,
     sinceMs: ctx.now() - (opts.hours ?? 24) * 3_600_000,
     minImpact: opts.minImpact,
     limit: opts.limit ?? 8,
+    forAi: opts.forAi,
   });
   return items.map((a) => ({
     id: a.id,
@@ -58,6 +81,7 @@ export function newsSummary(ctx: ToolContext, opts: { query?: string; instrument
     impact: a.impact,
     tickers: a.tickers,
     source: a.source,
+    ...(a.demo ? { data: 'simulated' as const } : {}),
   }));
 }
 
@@ -66,7 +90,9 @@ export function topMovers(ctx: ToolContext, opts: { region?: Region; assetClass?
     .screenerRows()
     .filter((r) => (!opts.region || r.region === opts.region) && (!opts.assetClass || r.assetClass === opts.assetClass));
   rows.sort((a, b) => (opts.direction === 'up' ? b.changePct - a.changePct : a.changePct - b.changePct));
-  return rows.slice(0, opts.limit ?? 5).map((r) => ({ id: r.instrumentId, name: r.nameJa, last: r.last, changePct: r.changePct, sector: r.sector }));
+  return rows
+    .slice(0, opts.limit ?? 5)
+    .map((r) => ({ id: r.instrumentId, name: r.nameJa, last: r.last, changePct: r.changePct, sector: r.sector, data: dataKind(ctx, r.instrumentId) }));
 }
 
 export function economicCalendar(ctx: ToolContext, opts: { country?: string; daysBack?: number; daysAhead?: number; minImportance?: number }) {
@@ -74,7 +100,7 @@ export function economicCalendar(ctx: ToolContext, opts: { country?: string; day
   return ctx.calendar
     .getEconomic(now - (opts.daysBack ?? 1) * 86_400_000, now + (opts.daysAhead ?? 2) * 86_400_000, opts.country)
     .filter((e) => e.importance >= (opts.minImportance ?? 2))
-    .map((e) => ({ id: e.id, time: fmtTime(e.scheduledAt), country: e.country, name: e.name, importance: e.importance, forecast: e.forecast, previous: e.previous, actual: e.actual, unit: e.unit }));
+    .map((e) => ({ id: e.id, time: fmtTime(e.scheduledAt), country: e.country, name: e.name, importance: e.importance, forecast: e.forecast, previous: e.previous, actual: e.actual, unit: e.unit, data: 'simulated' as const }));
 }
 
 export function marketOverview(ctx: ToolContext) {
@@ -109,7 +135,8 @@ export const TOOL_DEFS = [
   },
   {
     name: 'search_news',
-    description: 'ニュースを検索する。結果の id を回答中で [n:ID] の形で引用すること。',
+    description:
+      'ニュースと開示書類を検索する。結果の id を回答中で [n:ID] の形で引用すること。Bloomberg の記事は利用条件のため結果に含まれない（利用者は画面のニュース一覧で読める）。',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -173,7 +200,7 @@ export function runTool(ctx: ToolContext, name: string, input: unknown): unknown
       return searchInstruments(q, 5).map((h) => ({ id: h.instrument.id, name: h.instrument.nameJa, nameEn: h.instrument.nameEn, assetClass: h.instrument.assetClass }));
     }
     case 'search_news':
-      return newsSummary(ctx, { query: str(o.query), instrumentId: str(o.instrument_id), hours: num(o.hours), minImpact: num(o.min_impact) });
+      return newsSummary(ctx, { query: str(o.query), instrumentId: str(o.instrument_id), hours: num(o.hours), minImpact: num(o.min_impact), forAi: true });
     case 'top_movers': {
       const direction = o.direction === 'down' ? 'down' : o.direction === 'up' ? 'up' : null;
       if (!direction) throw new Error('direction は up / down です');

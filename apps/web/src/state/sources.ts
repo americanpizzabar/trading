@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { DataSourcesInfo, InstrumentSource } from '@atlas/shared';
+import type { DataSourcesInfo, InstrumentSource, ProviderStatus } from '@atlas/shared';
 import { api } from '../lib/api';
 
 // データソース（実データ / シミュレーション）の状態。サーバーの /v1/sources を定期的に取得する
@@ -34,8 +34,14 @@ export const useSource = (id: string | undefined): InstrumentSource => useSource
 /** 実データの提供元が 1 つでも有効か */
 export const useRealData = () => useSources((s) => s.info?.realData ?? false);
 
+/** シミュレーションで生成した記事が混ざっているか */
+export const useDemoNews = () => useSources((s) => s.info?.demoNews ?? true);
+
+export const useProvider = (id: ProviderStatus['id']): ProviderStatus | undefined => useSources((s) => s.info?.providers.find((p) => p.id === id));
+
 export const PROVIDER_LABEL: Record<string, string> = {
   sim: 'シミュレーション',
+  bloomberg: 'Bloomberg',
   coinbase: 'Coinbase',
   jquants: 'J-Quants',
   fred: 'FRED',

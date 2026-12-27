@@ -3,10 +3,11 @@ import { displayTicker, getInstrument } from '@atlas/shared';
 import { dirClass, flag, fmtCountdown, fmtDate, fmtHm, fmtLargeJa, fmtNum, fmtPct } from '../lib/format';
 import { useNow } from '../lib/hooks';
 import { useCalendar } from '../state/calendar';
+import { SimMark } from '../components/SourceTag';
 import { openPanel, usePanelConfig } from '../workspace/controller';
 import type { PanelConfig, PanelHandle } from '../workspace/types';
 
-// 決算カレンダー（仕様書 4.7）
+// 決算カレンダー（仕様書 4.1.4）
 
 interface EarnConfig extends PanelConfig {
   region: 'ALL' | 'JP' | 'US';
@@ -53,6 +54,7 @@ export function EarningsPanel({ panel }: { panel: PanelHandle }) {
             </button>
           ))}
         </div>
+        <SimMark note="決算の日程・予想・実績はシミュレーションです。実際の発表とは異なります" />
       </div>
       <div className="panel-body">
         <table className="grid">

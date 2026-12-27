@@ -2,6 +2,7 @@ import { TICKER_TAPE_IDS, getInstrument } from '@atlas/shared';
 import { arrow, dirClass, fmtPct, fmtPrice } from '../lib/format';
 import { useQuote } from '../state/market';
 import { openPanel } from '../workspace/controller';
+import { SourceTag } from './SourceTag';
 
 const SHORT: Record<string, string> = {
   NKY: '日経平均',
@@ -36,6 +37,7 @@ function Item({ id }: { id: string }) {
         {arrow(q?.changePct)}
         {fmtPct(q?.changePct)}
       </span>
+      <SourceTag id={id} />
     </span>
   );
 }

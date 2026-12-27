@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { INSTRUMENTS, displayTicker, type MarketSentiment } from '@atlas/shared';
 import { api } from '../lib/api';
+import { SimMark } from '../components/SourceTag';
 import { dirClass, fmtPct } from '../lib/format';
 import { useMarket } from '../state/market';
 import { openPanel } from '../workspace/controller';
 import type { PanelHandle } from '../workspace/types';
 
-// マーケットセンチメント（仕様書 4.10）＋ 騰落・値動きランキング
+// マーケットセンチメント（仕様書 4.5）＋ 騰落・値動きランキング
 
 const EQUITIES = INSTRUMENTS.filter((i) => i.assetClass === 'equity');
+const EQUITY_IDS = EQUITIES.map((i) => i.id);
 
 function Gauge({ score, label }: { score: number; label: string }) {
   // 0 → 左（-90°）、100 → 右（+90°）
@@ -90,7 +92,10 @@ export function SentimentPanel(_props: { panel: PanelHandle }) {
         {s ? (
           <>
             <Gauge score={s.score} label={s.label} />
-            <div style={{ textAlign: 'center', fontWeight: 600, marginTop: -2 }}>{s.label}</div>
+            <div style={{ textAlign: 'center', fontWeight: 600, marginTop: -2 }}>
+              {s.label}
+              <SimMark note="VIX などシミュレーションの値から計算しています。実際の相場の指標ではありません" />
+            </div>
             <div className="sent-comps">
               {s.components.map((c) => (
                 <div key={c.name} className="sent-comp">
@@ -109,6 +114,7 @@ export function SentimentPanel(_props: { panel: PanelHandle }) {
 
         <h4 className="sec-title" style={{ marginTop: 12 }}>
           騰落（株式 {total} 銘柄）
+          <SimMark ids={EQUITY_IDS} />
         </h4>
         <div className="breadth" aria-label={`値上がり ${up}、値下がり ${down}、変わらず ${flat}`}>
           <span style={{ flex: up, background: 'var(--up)' }} />

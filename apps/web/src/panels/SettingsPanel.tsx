@@ -1,4 +1,5 @@
 import { useSettings, type ColorScheme, type MotionPref } from '../state/settings';
+import { useSources } from '../state/sources';
 import { resetLayout } from '../workspace/controller';
 import type { PanelHandle } from '../workspace/types';
 
@@ -6,6 +7,7 @@ import type { PanelHandle } from '../workspace/types';
 
 export function SettingsContent() {
   const s = useSettings();
+  const access = useSources((st) => st.info?.access);
   const requestNotify = async (on: boolean) => {
     if (on && 'Notification' in window && Notification.permission === 'default') {
       const p = await Notification.requestPermission();
@@ -104,8 +106,23 @@ export function SettingsContent() {
           レイアウトをリセット
         </button>
       </div>
+      {access === 'password' && (
+        <div className="settings-row">
+          <div>
+            <div>ログイン</div>
+            <div className="dim" style={{ fontSize: 11 }}>
+              このブラウザは 30 日間ログインしたままになります
+            </div>
+          </div>
+          <form method="post" action="/logout">
+            <button className="btn" type="submit">
+              ログアウト
+            </button>
+          </form>
+        </div>
+      )}
       <div className="dim" style={{ fontSize: 10.5, padding: 12, lineHeight: 1.6 }}>
-        設定はこのブラウザに保存されます（MVP ではクラウド同期は未対応）。
+        設定はこのブラウザに保存されます。ほかの端末とは同期しません。
       </div>
     </div>
   );

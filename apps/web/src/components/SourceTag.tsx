@@ -1,6 +1,6 @@
 import type { InstrumentSource } from '@atlas/shared';
 import { useQuote } from '../state/market';
-import { PROVIDER_LABEL, useRealData, useSource } from '../state/sources';
+import { PROVIDER_LABEL, sourceOf, useRealData, useSource, useSources } from '../state/sources';
 
 /** 日次データの日付（取引日）。終値の時刻は各市場の引け（UTC）なので UTC の日付で表示する */
 export const tradeDate = (ts: number) =>
@@ -45,6 +45,21 @@ export function SourceTag({ id }: { id: string }) {
   return (
     <span className="src-tag sim" title={title}>
       SIM
+    </span>
+  );
+}
+
+/**
+ * 表やグラフ全体にシミュレーションの値が含まれることを示すタグ。
+ * ids を渡すと、その銘柄の中にシミュレーションがある場合だけ表示する。省略時は常に SIM。
+ */
+export function SimMark({ ids, note }: { ids?: string[]; note?: string }) {
+  const sim = useSources((s) => (s.info?.realData ? (ids ? ids.filter((id) => sourceOf(s.info, id).kind === 'sim').length : 1) : 0));
+  if (sim === 0) return null;
+  const partial = ids !== undefined && sim < ids.length;
+  return (
+    <span className="src-tag sim" title={note ?? (partial ? `${ids.length} 銘柄中 ${sim} 銘柄はシミュレーションです` : 'シミュレーションです。実際の値ではありません')}>
+      {partial ? '一部 SIM' : 'SIM'}
     </span>
   );
 }

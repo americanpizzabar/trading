@@ -12,6 +12,8 @@ export class HttpError extends Error {
     readonly status: number,
     readonly url: string,
     readonly body: string,
+    /** サーバーが指定した再試行までの待ち時間（Retry-After ヘッダー） */
+    readonly retryAfterMs: number | null = null,
   ) {
     super(`HTTP ${status} (${redactUrl(url)})${body ? `: ${body.slice(0, 200)}` : ''}`);
     this.name = 'HttpError';
@@ -26,15 +28,34 @@ export class HttpError extends Error {
 export interface RequestOptions {
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** 条件付き取得（If-None-Match など）で、304 をエラーにせずそのまま返す */
+  allowNotModified?: boolean;
+  /** 'manual' = 転送（3xx）を追わずエラーにする */
+  redirect?: 'follow' | 'manual' | 'error';
 }
 
-export async function fetchWithTimeout(fetchFn: FetchFn, url: string, opts: RequestOptions = {}): Promise<Response> {
+/** Retry-After（秒数または日時）をミリ秒に変換する */
+export function parseRetryAfter(v: string | null, now = Date.now()): number | null {
+  if (!v) return null;
+  const sec = Number(v);
+  const ms = Number.isFinite(sec) ? sec * 1000 : Date.parse(v) - now;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/** リクエストを送り、read で本文を読み終えるまでをタイムアウトの対象にする */
+async function send<T>(fetchFn: FetchFn, url: string, opts: RequestOptions, read: (res: Response) => T | Promise<T>): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15_000);
   try {
-    const res = await fetchFn(url, { headers: { 'user-agent': 'atlas-terminal/0.1', ...opts.headers }, signal: ctrl.signal });
-    if (!res.ok) throw new HttpError(res.status, url, await res.text().catch(() => ''));
-    return res;
+    const res = await fetchFn(url, {
+      headers: { 'user-agent': 'atlas-terminal/0.2', ...opts.headers },
+      signal: ctrl.signal,
+      ...(opts.redirect ? { redirect: opts.redirect } : {}),
+    });
+    if (!res.ok && !(res.status === 304 && opts.allowNotModified)) {
+      throw new HttpError(res.status, url, await res.text().catch(() => ''), parseRetryAfter(res.headers.get('retry-after')));
+    }
+    return await read(res);
   } catch (err) {
     if (err instanceof HttpError) throw err;
     // fetch 自体のエラーは URL（キーを含みうる）を伏せて投げ直す
@@ -45,9 +66,23 @@ export async function fetchWithTimeout(fetchFn: FetchFn, url: string, opts: Requ
   }
 }
 
-export async function getJson<T>(fetchFn: FetchFn, url: string, opts: RequestOptions = {}): Promise<T> {
-  const res = await fetchWithTimeout(fetchFn, url, opts);
-  return (await res.json()) as T;
+/** ヘッダーを受け取った時点で返す（本文は呼び出し側で読む） */
+export function fetchWithTimeout(fetchFn: FetchFn, url: string, opts: RequestOptions = {}): Promise<Response> {
+  return send(fetchFn, url, opts, (res) => res);
+}
+
+export function getJson<T>(fetchFn: FetchFn, url: string, opts: RequestOptions = {}): Promise<T> {
+  return send(fetchFn, url, opts, (res) => res.json() as Promise<T>);
+}
+
+export interface TextResponse {
+  status: number;
+  headers: Headers;
+  text: string;
+}
+
+export function getText(fetchFn: FetchFn, url: string, opts: RequestOptions = {}): Promise<TextResponse> {
+  return send(fetchFn, url, opts, async (res) => ({ status: res.status, headers: res.headers, text: res.status === 304 ? '' : await res.text() }));
 }
 
 /** 直列実行・最小間隔付きのリクエストキュー（無料プランのレート制限対策） */

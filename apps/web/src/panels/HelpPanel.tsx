@@ -1,4 +1,5 @@
 import { FUNCTIONS } from '@atlas/shared';
+import { useDemoNews, useRealData, useSources } from '../state/sources';
 import type { PanelHandle } from '../workspace/types';
 
 const SHORTCUTS: Array<[string, string]> = [
@@ -8,6 +9,22 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Esc', 'ダイアログ・描画モードを閉じる'],
   ['ダブルクリック（各表）', 'チャートを開く'],
 ];
+
+function DataNote() {
+  const real = useRealData();
+  const demoNews = useDemoNews();
+  return (
+    <p className="muted" style={{ marginTop: 0 }}>
+      {real
+        ? `「LIVE」「終値」と表示された銘柄${demoNews ? '' : 'とニュース'}は実データ、「SIM」${demoNews ? '「DEMO」' : ''}と表示されたものはシミュレーションです。`
+        : '価格・ニュース・経済指標・決算は、すべてシミュレーションで生成したデモデータです。実在の企業名を使用していますが、内容は架空です。'}
+      投資判断には使用しないでください。{' '}
+      <button className="btn" onClick={() => useSources.getState().setDialogOpen(true)}>
+        データソースと出典
+      </button>
+    </p>
+  );
+}
 
 export function HelpContent() {
   return (
@@ -55,9 +72,7 @@ export function HelpContent() {
       <h4 className="sec-title" style={{ marginTop: 14 }}>
         データについて
       </h4>
-      <p className="muted" style={{ marginTop: 0 }}>
-        この MVP の価格・ニュース・経済指標・決算はすべてシミュレーションで生成したデモデータです。実在の企業名を使用していますが、内容は架空であり投資判断には使用できません。
-      </p>
+      <DataNote />
     </div>
   );
 }

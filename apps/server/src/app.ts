@@ -13,11 +13,12 @@ import {
   searchInstruments,
   type AssistantMessage,
   type BarInterval,
-  type NewsArticle,
+  type DataSourcesInfo,
   type Region,
   type ScreenerCondition,
   type ScreenerRow,
 } from '@atlas/shared';
+import { installAccessControl, isLoopbackOrigin } from './access';
 import { createClaudeClient } from './ai/claude';
 import { AlertEngine, AlertValidationError, validateCondition } from './alerts/engine';
 import { Assistant } from './assistant/assistant';
@@ -33,14 +34,16 @@ import { ClaudeEnricher } from './news/llm-enricher';
 import { NewsService, type NewsEvent } from './news/service';
 import { NewsStore } from './news/store';
 import type { MarketProvider, ProviderBase } from './providers/base';
+import type { BloombergProvider } from './providers/bloomberg';
 import type { EdinetProvider } from './providers/edinet';
 import type { FetchFn } from './providers/http';
-import { buildProviders } from './providers/index';
+import { buildProviders, type NewsSink } from './providers/index';
 import { WsHub } from './ws/hub';
 
 export interface Services {
   /** 実データとシミュレーションを銘柄ごとに切り替えるマーケットデータ */
   market: HybridMarketData;
+  bloomberg: BloombergProvider | null;
   edinet: EdinetProvider | null;
   newsStore: NewsStore;
   news: NewsService;
@@ -51,6 +54,8 @@ export interface Services {
   hub: WsHub;
   llmEnabled: boolean;
   demoNews: boolean;
+  /** データの出所と提供元の状態 */
+  sources: () => DataSourcesInfo;
   startedAt: number;
 }
 
@@ -69,17 +74,23 @@ export function createServices(config: Config, now: () => number = Date.now, ove
     respectMarketHours: config.respectMarketHours,
     now,
   });
-  // ニュースより先に価格の提供元を決める（EDINET の配信先は後で NewsService に結び付ける）
-  let publishNews: (a: NewsArticle, o: { silent: boolean }) => boolean = () => false;
+  const newsStore = new NewsStore();
+  const heuristic = new HeuristicEnricher(INSTRUMENTS);
+  // NewsService は価格データを必要とするため後で作る。提供元が動き出すのは startServices のあと
+  const sink: NewsSink = {
+    tag: (a) => heuristic.enrich(a),
+    publish: (a, o) => news.publishExternal(a, o),
+    replace: (a) => news.replaceExternal(a),
+    remove: (id) => newsStore.remove(id),
+  };
   const real = buildProviders(config.realData, {
-    publishNews: (a, o) => publishNews(a, o),
+    news: sink,
+    hasViewers: () => hub.connectionCount > 0,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
   const marketProviders = overrides.marketProviders ?? real.market;
-  const statusOnly: ProviderBase[] = overrides.marketProviders ? real.statusOnly.filter((p) => p.id === 'edinet') : real.statusOnly;
+  const statusOnly: ProviderBase[] = overrides.marketProviders ? real.statusOnly.filter((p) => p.id === 'edinet' || p.id === 'bloomberg') : real.statusOnly;
   const market = new HybridMarketData(sim, marketProviders, statusOnly, now);
-  const newsStore = new NewsStore();
-  const heuristic = new HeuristicEnricher(INSTRUMENTS);
   const claude = createClaudeClient(config.llm);
   const generator = new DemoNewsGenerator(new Rng(config.seed + 1), INSTRUMENTS, now);
   const news = new NewsService({
@@ -91,29 +102,35 @@ export function createServices(config: Config, now: () => number = Date.now, ove
     rng: new Rng(config.seed + 2),
     intervalMs: config.newsIntervalMs,
   });
-  publishNews = (a, o) => news.publishExternal(a, o);
   if (config.demoNews) news.seedHistory(40, 12, now());
   const calendar = new CalendarService({
     rng: new Rng(config.seed + 3),
     instruments: INSTRUMENTS,
     generator,
-    publish: (n) => news.publish(n),
+    // デモ記事を流さないときは、架空の指標・決算の発表も記事にしない（シミュレーションの価格だけを動かす）
+    publish: (n) => (config.demoNews ? void news.publish(n) : news.applyEffects(n.effects)),
     now,
   });
   const analytics = new MarketAnalytics(market, newsStore, now);
   const alerts = new AlertEngine(now);
-  const assistant = new Assistant({ market, news: newsStore, calendar, analytics, now }, heuristic, claude, config.llm.assistantModel);
-  const hub = new WsHub({
+  const sourceOf = (id: string) => market.sourceOf(id);
+  const assistant = new Assistant({ market, news: newsStore, calendar, analytics, now, sourceOf }, heuristic, claude, config.llm.assistantModel);
+  const hub: WsHub = new WsHub({
     welcome: () => ({ type: 'welcome', serverTime: now(), demo: !market.dataSources().realData, llm: claude !== null }),
     snapshot: (id) => market.getQuote(id),
     allQuoteIds: () => INSTRUMENTS.map((i) => i.id),
+    onConnect: () => real.bloomberg?.wake(),
   });
+
+  const sources = (): DataSourcesInfo => ({ ...market.dataSources(), demoNews: config.demoNews, access: config.access.mode });
 
   // イベント配線
   market.on('quotes', (qs) => {
     hub.publishQuotes(qs);
     alerts.onQuotes(qs);
   });
+  // 価格の送信はまとめて遅らせるため、出所の変更が必ず先に届く（シミュレーションの価格を実データと表示しない）
+  market.on('sources', () => hub.broadcast('sources', { type: 'sources', info: sources() }));
   news.on('news', (ev: NewsEvent) => {
     hub.broadcast('news', { type: 'news', event: ev.event, article: ev.article });
     if (ev.event === 'new') alerts.onNews(ev.article);
@@ -124,6 +141,7 @@ export function createServices(config: Config, now: () => number = Date.now, ove
 
   return {
     market,
+    bloomberg: real.bloomberg,
     edinet: real.edinet,
     newsStore,
     news,
@@ -134,12 +152,14 @@ export function createServices(config: Config, now: () => number = Date.now, ove
     hub,
     llmEnabled: claude !== null,
     demoNews: config.demoNews,
+    sources,
     startedAt: now(),
   };
 }
 
 export function startServices(s: Services): void {
   s.market.start();
+  s.bloomberg?.start();
   s.edinet?.start();
   if (s.demoNews) s.news.start();
   s.calendar.start();
@@ -147,6 +167,7 @@ export function startServices(s: Services): void {
 
 export function stopServices(s: Services): void {
   s.market.stop();
+  s.bloomberg?.stop();
   s.edinet?.stop();
   s.news.stop();
   s.calendar.stop();
@@ -191,13 +212,21 @@ function rateLimiter(perMinute: number) {
 type Q = Record<string, string | undefined>;
 
 export async function buildApp(config: Config, s: Services): Promise<FastifyInstance> {
-  const app = Fastify({ logger: process.env.NODE_ENV === 'test' ? false : { level: 'info' } });
-  await app.register(cors, { origin: true });
+  const app = Fastify({
+    logger: process.env.NODE_ENV === 'test' ? false : { level: 'info' },
+    // ログイン失敗の回数制限に使う接続元を、同じ機械のプロキシと Cloud Run の入口（リンクローカルアドレス）からだけ受け取る
+    trustProxy: config.access.mode === 'password' ? 'loopback, linklocal' : false,
+  });
+  const access = installAccessControl(app, config.access);
+  // パスワード制では他サイトからの利用を認めない。loopback ではこのパソコンのページ（Vite の開発サーバーなど）だけ
+  if (access.mode === 'public') await app.register(cors, { origin: true });
+  if (access.mode === 'loopback') await app.register(cors, { origin: (origin, cb) => cb(null, !origin || isLoopbackOrigin(origin)) });
   const assistantLimit = rateLimiter(10);
 
   app.server.on('upgrade', (req, socket, head) => {
-    if (req.url?.startsWith('/ws')) s.hub.handleUpgrade(req, socket, head);
-    else socket.destroy();
+    if (!req.url?.startsWith('/ws')) return socket.destroy();
+    if (!access.allowUpgrade(req)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    s.hub.handleUpgrade(req, socket, head);
   });
 
   app.get('/v1/health', async () => ({
@@ -209,7 +238,7 @@ export async function buildApp(config: Config, s: Services): Promise<FastifyInst
   }));
 
   // ---- データソース（実データ / シミュレーション） ----
-  app.get('/v1/sources', async () => s.market.dataSources());
+  app.get('/v1/sources', async () => s.sources());
 
   // ---- 銘柄・価格 ----
   app.get('/v1/instruments', async () => INSTRUMENTS);

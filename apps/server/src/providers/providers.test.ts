@@ -3,15 +3,16 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { requireInstrument, type NewsArticle } from '@atlas/shared';
+import { loadConfig } from '../config';
 import { DisabledProvider, type ProviderBase } from './base';
 import { buildQuote, IntervalBars } from './barstore';
 import { CoinbaseProvider } from './coinbase';
 import { parseDate } from './daily';
 import { docToArticle, EdinetProvider, jstDate, parseJst, type EdinetDoc } from './edinet';
 import { FredProvider, observationsToCloses } from './fred';
-import { HttpError, redactUrl } from './http';
-import { buildProviders } from './index';
-import { JQuantsProvider, toBar } from './jquants';
+import { HttpError, parseRetryAfter, redactUrl } from './http';
+import { buildProviders, type ProviderDeps } from './index';
+import { intervalFor, JQuantsProvider, toBar } from './jquants';
 import { fakeFetch, waitFor } from './testing';
 
 const running: ProviderBase[] = [];
@@ -36,6 +37,13 @@ describe('http helpers', () => {
     expect(new HttpError(429, 'u', '').permanent).toBe(false);
     expect(new HttpError(503, 'u', '').permanent).toBe(false);
     expect(new HttpError(401, 'https://x?api_key=secret', '').message).not.toContain('secret');
+  });
+
+  it('reads Retry-After as seconds or as a date', () => {
+    const now = Date.UTC(2026, 11, 27, 9);
+    expect(parseRetryAfter('120', now)).toBe(120_000);
+    expect(parseRetryAfter('Sun, 27 Dec 2026 09:05:00 GMT', now)).toBe(300_000);
+    expect([null, '', '0', 'soon', 'Sun, 27 Dec 2026 08:00:00 GMT'].map((v) => parseRetryAfter(v, now))).toEqual([null, null, null, null, null]);
   });
 });
 
@@ -244,6 +252,40 @@ describe('J-Quants provider', () => {
     expect(p.getQuote('7203.T')).toMatchObject({ last: 3100, prevClose: 3060 });
   });
 
+  it('keeps within the free plan limit, starts with the watchlist and shows progress', async () => {
+    // 1 分間のスライディングウィンドウで上限を超えない間隔
+    for (const perMinute of [5, 60, 120, 500]) expect(Math.floor(60_000 / intervalFor(perMinute)) + 1).toBeLessThanOrEqual(perMinute);
+
+    const waits: number[] = [];
+    const messages = new Set<string | null>();
+    let limited = true;
+    const fetch = fakeFetch((url) => {
+      if (url.pathname.endsWith('/topix')) return { status: 403, body: { message: 'not available on your subscription' } };
+      if (url.searchParams.get('code') === '67580' && limited) {
+        limited = false;
+        return { status: 429, body: { message: 'Rate limit exceeded' } };
+      }
+      return { body: { data: [bar('2026-09-30', 1000), bar('2026-10-01', 1010)] } };
+    });
+    const sleep = async (ms: number) => {
+      waits.push(ms);
+    };
+    const p = track(new JQuantsProvider({ apiKey: 'k', fetch, sleep }));
+    p.on('status', () => messages.add(p.status().message));
+    p.start();
+    await waitFor(() => p.status().state !== 'starting');
+
+    const codes = fetch.calls.map((c) => new URL(c.url).searchParams.get('code') ?? 'TOPIX');
+    expect(codes.slice(0, 4)).toEqual(['72030', '67580', '67580', '99840']);
+    expect(codes.at(-1)).toBe('TOPIX');
+    // 通常の間隔は 12 秒より長く、429 のあとは 2 分待つ
+    expect(waits.filter((w) => w === 120_000)).toHaveLength(1);
+    expect(waits.filter((w) => w !== 120_000).every((w) => w > 12_500)).toBe(true);
+    expect(messages).toContain('初回データを取得中（3/31）');
+    expect(p.isReleased('TPX')).toBe(true);
+    expect(p.status().state).toBe('degraded');
+  });
+
   it('stops after the first request when the API key is rejected', async () => {
     const fetch = fakeFetch(() => ({ status: 401, body: { message: 'The incoming token is invalid or expired.' } }));
     const p = track(new JQuantsProvider({ apiKey: 'bad', fetch, minIntervalMs: 0 }));
@@ -432,23 +474,44 @@ describe('EDINET provider', () => {
 // ---------------------------------------------------------------------------
 
 describe('provider factory', () => {
-  const base = { enabled: true, coinbase: true, jquantsApiKey: null, fredApiKey: null, edinetApiKey: null, fredPersonalSeries: false };
+  const config = (env: NodeJS.ProcessEnv) => loadConfig({ ATLAS_REAL_DATA: 'on', ...env }).realData;
+  const deps: ProviderDeps = { news: { tag: (a) => a, publish: () => true, replace: () => undefined, remove: () => undefined } };
+  const messages = (r: ReturnType<typeof buildProviders>) => Object.fromEntries(r.statusOnly.map((p) => [p.id, p.status().message]));
 
-  it('enables only configured providers and lists the rest with setup hints', () => {
-    const r = buildProviders({ ...base, fredApiKey: 'k' }, { publishNews: () => true });
+  it('needs no key for Bloomberg and Coinbase, and lists the rest with setup hints', () => {
+    const r = buildProviders(config({ FRED_API_KEY: 'k' }), deps);
     expect(r.market.map((p) => p.id)).toEqual(['coinbase', 'fred']);
+    expect(r.bloomberg).not.toBeNull();
     expect(r.edinet).toBeNull();
     expect(r.statusOnly.map((p) => [p.id, p.status().state])).toEqual([
+      ['bloomberg', 'starting'],
       ['jquants', 'disabled'],
       ['edinet', 'disabled'],
     ]);
-    expect(r.statusOnly[0]?.status().message).toContain('JQUANTS_API_KEY');
+    expect(messages(r).jquants).toContain('JQUANTS_API_KEY');
+    // S&P 500 などの第三者系列は個人利用として既定で使い、止めることもできる
+    expect(r.market[1]?.candidates().has('SPX')).toBe(true);
+    expect(buildProviders(config({ FRED_API_KEY: 'k', ATLAS_FRED_PERSONAL_SERIES: 'off' }), deps).market[1]?.candidates().has('SPX')).toBe(false);
   });
 
-  it('keeps everything simulated unless real data is switched on', () => {
-    const r = buildProviders({ ...base, enabled: false, jquantsApiKey: 'k', fredApiKey: 'k', edinetApiKey: 'k' }, { publishNews: () => true });
+  it('can switch keyless sources off', () => {
+    const r = buildProviders(config({ ATLAS_COINBASE: 'off', ATLAS_BLOOMBERG_RSS: 'off' }), deps);
     expect(r.market).toEqual([]);
-    expect(r.statusOnly.every((p) => p instanceof DisabledProvider)).toBe(true);
-    expect(r.statusOnly[0]?.status().message).toContain('ATLAS_REAL_DATA=on');
+    expect(r.bloomberg).toBeNull();
+    expect(messages(r)).toMatchObject({ bloomberg: 'ATLAS_BLOOMBERG_RSS=off のため無効', coinbase: 'ATLAS_COINBASE=off のため無効' });
+  });
+
+  it('keeps everything simulated unless real data is switched on for a private server', () => {
+    const keys = { JQUANTS_API_KEY: 'k', FRED_API_KEY: 'k', EDINET_API_KEY: 'k' };
+    for (const [env, hint] of [
+      [{ ...keys, ATLAS_REAL_DATA: 'off' }, 'ATLAS_REAL_DATA=on'],
+      [{ ...keys, HOST: '0.0.0.0' }, 'ATLAS_PASSWORD'],
+    ] as const) {
+      const r = buildProviders(config(env), deps);
+      expect(r.market).toEqual([]);
+      expect([r.bloomberg, r.edinet]).toEqual([null, null]);
+      expect(r.statusOnly.every((p) => p instanceof DisabledProvider)).toBe(true);
+      for (const m of Object.values(messages(r))) expect(m).toContain(hint);
+    }
   });
 });

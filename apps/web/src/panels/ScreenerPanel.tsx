@@ -5,10 +5,11 @@ import { dirClass, fmtMcapUsdBn, fmtNum, fmtPct, fmtPrice } from '../lib/format'
 import { useWorkspace } from '../state/workspace';
 import { LinkPicker } from '../components/LinkPicker';
 import { SentimentBar } from '../components/SentimentBar';
+import { SourceTag } from '../components/SourceTag';
 import { openPanel, usePanelConfig, useLinkedSymbol } from '../workspace/controller';
 import type { PanelConfig, PanelHandle } from '../workspace/types';
 
-// スクリーナー（仕様書 4.8）
+// スクリーナー（仕様書 4.4）
 
 interface ScreenConfig extends PanelConfig {
   expression: string;
@@ -166,7 +167,10 @@ export function ScreenerPanel({ panel }: { panel: PanelHandle }) {
                 <tr key={r.instrumentId} className={`row ${r.instrumentId === symbol ? 'selected' : ''}`} onClick={() => setSymbol(r.instrumentId)} onDoubleClick={() => openPanel('chart', { symbol: r.instrumentId })}>
                   <td>
                     <div className="sym">
-                      <span className="code">{inst ? displayTicker(inst) : r.symbol}</span>
+                      <span className="code">
+                        {inst ? displayTicker(inst) : r.symbol}
+                        <SourceTag id={r.instrumentId} />
+                      </span>
                       <span className="nm">{r.nameJa}</span>
                     </div>
                   </td>

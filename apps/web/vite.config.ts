@@ -9,6 +9,9 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/v1': API,
+      // パスワード制のサーバー（ATLAS_PASSWORD）につなぐ場合のログイン画面
+      '/login': API,
+      '/logout': API,
       '/ws': { target: API.replace(/^http/, 'ws'), ws: true },
     },
   },

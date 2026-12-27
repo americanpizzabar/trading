@@ -1,12 +1,12 @@
 [
   {
     "name": "keep-latest-2",
-    "action": { "type": "Keep" },
+    "action": { "type": "KEEP" },
     "mostRecentVersions": { "keepCount": 2 }
   },
   {
     "name": "delete-older",
-    "action": { "type": "Delete" },
+    "action": { "type": "DELETE" },
     "condition": { "tagState": "ANY", "olderThan": "1d" }
   }
 ]

@@ -78,7 +78,7 @@ export interface Bar {
 
 // ---------- データソース（実データ / シミュレーション） ----------
 
-export type DataProviderId = 'sim' | 'coinbase' | 'jquants' | 'fred' | 'edinet';
+export type DataProviderId = 'sim' | 'coinbase' | 'jquants' | 'fred' | 'edinet' | 'bloomberg';
 
 /** 価格データの種類: sim = シミュレーション, realtime = リアルタイム, eod = 日次（終値ベース・遅延あり） */
 export type QuoteSourceKind = 'sim' | 'realtime' | 'eod';
@@ -113,9 +113,15 @@ export interface ProviderStatus {
   termsUrl: string | null;
 }
 
+/** サーバーを使える人の範囲（loopback: このパソコンだけ / password: パスワードが必要 / public: 誰でも） */
+export type AccessMode = 'loopback' | 'password' | 'public';
+
 export interface DataSourcesInfo {
   /** 実データの提供元が 1 つでも有効か */
   realData: boolean;
+  /** シミュレーションで生成した記事を流しているか */
+  demoNews?: boolean;
+  access?: AccessMode;
   providers: ProviderStatus[];
   /** シミュレーション以外の銘柄の提供元（記載のない銘柄はシミュレーション） */
   instruments: Record<string, InstrumentSource>;
@@ -146,6 +152,10 @@ export interface NewsArticle {
   enrichedBy: 'heuristic' | 'llm' | null;
   /** シミュレーション生成記事かどうか */
   demo: boolean;
+  /** 記事と一緒に表示する著作権表示（提供元の指定どおりの文言） */
+  rights?: string | null;
+  /** true = 提供元の利用条件により、外部の AI（Claude）に渡さない記事 */
+  noAi?: boolean;
 }
 
 export interface EconomicEvent {
@@ -326,6 +336,7 @@ export type ServerMessage =
   | { type: 'calendar'; event: EconomicEvent }
   | { type: 'earnings'; event: EarningsEvent }
   | { type: 'alert'; trigger: AlertTrigger }
+  | { type: 'sources'; info: DataSourcesInfo }
   | { type: 'pong'; t: number }
   | { type: 'error'; message: string };
 
@@ -334,4 +345,6 @@ export const Channels = {
   quote: (id: string) => `quote:${id}`,
   news: 'news',
   calendar: 'calendar',
+  /** データの提供元の状態（実データとシミュレーションの切り替わりなど） */
+  sources: 'sources',
 } as const;

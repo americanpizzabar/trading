@@ -4,7 +4,7 @@ import { useMarket } from './state/market';
 import { useNotifications } from './state/notifications';
 import { applySettingsToDocument, useSettings } from './state/settings';
 import { useUi } from './state/ui';
-import { useSources } from './state/sources';
+import { useDemoNews, useRealData, useSources } from './state/sources';
 import { ArticleModal } from './components/ArticleModal';
 import { DataSourcesDialog } from './components/DataSourcesDialog';
 import { Clocks } from './components/Clocks';
@@ -39,16 +39,16 @@ function DataBadge() {
       </button>
     );
   }
-  const live = info.providers.filter((p) => p.id !== 'sim' && p.instruments.length > 0);
+  const live = info.providers.filter((p) => p.id !== 'sim' && (p.state === 'ok' || p.state === 'degraded'));
   const errors = info.providers.some((p) => p.state === 'error');
   const n = Object.keys(info.instruments).length;
   return (
     <button
       className={`badge badge-btn ${errors ? 'warn' : 'live'}`}
       onClick={open}
-      title={`実データ: ${live.map((p) => p.name).join('・') || '読み込み中'}（${n} 銘柄）。その他はシミュレーション。クリックで詳細`}
+      title={`実データ: ${live.map((p) => p.name).join('・') || (errors ? '取得できていません' : '読み込み中')}（価格は ${n} 銘柄）。その他はシミュレーション。クリックで詳細`}
     >
-      実データ＋DEMO
+      実データ<span className="hide-sm">＋DEMO</span>
     </button>
   );
 }
@@ -90,12 +90,13 @@ function StatusBar() {
   const status = useMarket((s) => s.status);
   const llm = useMarket((s) => s.llm);
   const lastTick = useMarket((s) => s.lastTickAt);
-  const real = useSources((s) => s.info?.realData ?? false);
+  const real = useRealData();
+  const demoNews = useDemoNews();
   return (
     <footer className="statusbar">
       {real ? (
         <>
-          <span className="warn hide-sm">一部のみ実データ（LIVE・終値表示の銘柄）。SIM 表示の銘柄・DEMO 記事・カレンダーはシミュレーションです。</span>
+          <span className="warn hide-sm">一部のみ実データ（LIVE・終値表示の銘柄{demoNews ? '' : 'とニュース'}）。SIM 表示の値{demoNews ? '・DEMO 記事' : ''}はシミュレーションです。</span>
           <span className="warn show-sm">一部のみ実データ・他はシミュレーション</span>
         </>
       ) : (
@@ -107,7 +108,7 @@ function StatusBar() {
       <span className="hide-sm">AI: {llm ? 'Claude 接続' : '簡易モード（API キー未設定）'}</span>
       <span className="hide-sm">配信: {status === 'open' ? 'リアルタイム' : status === 'connecting' ? '再接続中' : '停止'}</span>
       {lastTick > 0 && <span className="hide-sm num">最終更新 {fmtTime(lastTick)}</span>}
-      <span style={{ marginLeft: 'auto' }}>ATLAS Terminal MVP v0.1</span>
+      <span style={{ marginLeft: 'auto' }}>ATLAS Terminal v0.2</span>
     </footer>
   );
 }

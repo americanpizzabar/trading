@@ -52,6 +52,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch {
     data = null;
   }
+  if (res.status === 401) {
+    // パスワード制のサーバーでログインの期限が切れた。同じサーバーならログイン画面へ移る
+    if (!API_BASE) location.assign('/login');
+    throw new ApiError(API_BASE ? 'サーバーがパスワードで保護されています。サーバーの URL を直接開いてログインしてください' : 'ログインが必要です', 401);
+  }
   if (!res.ok) {
     const msg =
       (data && typeof data === 'object' && ('error' in data || 'message' in data)

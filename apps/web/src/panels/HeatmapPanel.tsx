@@ -6,6 +6,7 @@ import { fmtPct, fmtPrice } from '../lib/format';
 import { useSize } from '../lib/hooks';
 import { useMarket } from '../state/market';
 import { useWorkspace } from '../state/workspace';
+import { SimMark } from '../components/SourceTag';
 import { openPanel, usePanelConfig } from '../workspace/controller';
 import type { PanelConfig, PanelHandle } from '../workspace/types';
 
@@ -15,6 +16,9 @@ interface HeatConfig extends PanelConfig {
   region: 'US' | 'JP';
   sector: string | null;
 }
+
+const equityIds = (region: 'US' | 'JP') => INSTRUMENTS.filter((i) => i.assetClass === 'equity' && i.region === region).map((i) => i.id);
+const EQUITY_IDS = { US: equityIds('US'), JP: equityIds('JP') };
 
 interface Leaf {
   name: string;
@@ -86,6 +90,7 @@ export function HeatmapPanel({ panel }: { panel: PanelHandle }) {
           </button>
         )}
         {cfg.sector && <span className="title">{cfg.sector}</span>}
+        <SimMark ids={EQUITY_IDS[cfg.region]} />
         <span className="spacer" />
         <span className="heat-scale" aria-hidden="true">
           {[-3, -2, -1, 0, 1, 2, 3].map((v) => (

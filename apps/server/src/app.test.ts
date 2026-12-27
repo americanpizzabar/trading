@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -5,9 +6,11 @@ import { WebSocket } from 'ws';
 import type { ServerMessage } from '@atlas/shared';
 import { buildApp, createServices, startServices, stopServices, type Services } from './app';
 import { Assistant } from './assistant/assistant';
+import { runTool, TOOL_DEFS } from './assistant/tools';
 import { loadConfig } from './config';
 import { HeuristicEnricher } from './news/enrich';
-import { fakeFetch, waitFor } from './providers/testing';
+import { MarketProvider } from './providers/base';
+import { bloombergFeed, fakeFetch, waitFor } from './providers/testing';
 import { INSTRUMENTS } from '@atlas/shared';
 
 process.env.NODE_ENV = 'test';
@@ -45,7 +48,9 @@ describe('REST API', () => {
     const info = (await app.inject('/v1/sources')).json();
     expect(info.realData).toBe(false);
     expect(info.instruments).toEqual({});
+    expect(info).toMatchObject({ demoNews: true, access: 'loopback' });
     expect(info.providers.map((p: { id: string; state: string }) => [p.id, p.state])).toEqual([
+      ['bloomberg', 'disabled'],
       ['coinbase', 'disabled'],
       ['jquants', 'disabled'],
       ['fred', 'disabled'],
@@ -193,7 +198,35 @@ describe('Assistant with Claude (mocked client)', () => {
     expect(lastMsg).toBeDefined();
     expect(lastMsg.content.map((b: { tool_use_id: string }) => b.tool_use_id)).toEqual(['tu_1', 'tu_2']);
     const quotesResult = JSON.parse(lastMsg.content[0].content);
-    expect(quotesResult[0].id).toBe('NKY');
+    expect(quotesResult[0]).toMatchObject({ id: 'NKY', data: 'simulated' });
+  });
+
+  it('cites disclosure documents, whose ids contain a colon, and tells simulated values from real ones', async () => {
+    const filing = { ...services.newsStore.query({ limit: 1 })[0]!, id: 'edinet:S100TEST', source: 'EDINET', demo: false, publishedAt: Date.now() };
+    services.newsStore.add(filing);
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tu_1', name: 'search_news', input: {} }] })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: '書類が提出されました [n:edinet:S100TEST]。' }] });
+    const client = { beta: { messages: { create } } } as unknown as Anthropic;
+    const sourceOf = (id: string) =>
+      id === 'USDJPY'
+        ? { provider: 'fred' as const, kind: 'eod' as const, dailyOnly: true, closeOnly: true }
+        : { provider: 'sim' as const, kind: 'sim' as const, dailyOnly: false, closeOnly: false };
+    const ctx = { market: services.market, news: services.newsStore, calendar: services.calendar, analytics: services.analytics, now: Date.now, sourceOf };
+    const enricher = new HeuristicEnricher(INSTRUMENTS);
+    const res = await new Assistant(ctx, enricher, client, 'test-model').chat([{ role: 'user', content: '開示は？' }]);
+    expect(res.answer).toContain('書類が提出されました [1]');
+    expect(res.citations).toEqual([expect.objectContaining({ id: 'edinet:S100TEST' })]);
+
+    expect(runTool(ctx, 'get_quotes', { instrument_ids: ['USDJPY', '7203.T'] })).toEqual([
+      expect.objectContaining({ id: 'USDJPY', data: 'end_of_day', asOf: expect.any(String) }),
+      expect.objectContaining({ id: '7203.T', data: 'simulated' }),
+    ]);
+    const rule = new Assistant(ctx, enricher, null, 'test-model');
+    const { answer } = rule.ruleBased('ドル円とトヨタは？');
+    expect(answer).toMatch(/\*\*ドル\/円\*\*.*［.*の終値］/);
+    expect(answer).toMatch(/\*\*トヨタ自動車\*\*.*［シミュレーション］/);
   });
 });
 
@@ -205,6 +238,7 @@ describe('Real data mode', () => {
       ATLAS_STATIC_DIR: '/nonexistent',
       ATLAS_REAL_DATA: 'on',
       ATLAS_COINBASE: 'off',
+      ATLAS_BLOOMBERG_RSS: 'off',
       FRED_API_KEY: 'fred-test-key',
     });
     const fetch = fakeFetch((url) => {
@@ -231,6 +265,105 @@ describe('Real data mode', () => {
       expect((await realApp.inject('/v1/bars/USDJPY?interval=1d')).json()).toHaveLength(2);
       // シミュレーションの銘柄はそのまま
       expect((await realApp.inject('/v1/bars/7203.T?interval=5m')).json().length).toBeGreaterThan(0);
+    } finally {
+      stopServices(s);
+      await realApp.close();
+    }
+  });
+
+  it('tells open screens that an instrument went back to simulation before sending its simulated price', async () => {
+    // ドル円を担当するが、取得できずに手放す提供元
+    class Unavailable extends MarketProvider {
+      readonly id = 'fred' as const;
+      readonly name = 'FRED';
+      readonly description = '';
+      private readonly map = new Map([['USDJPY', { provider: 'fred' as const, kind: 'eod' as const, dailyOnly: true, closeOnly: true }]]);
+      candidates() {
+        return this.map;
+      }
+      isReady() {
+        return false;
+      }
+      getQuote() {
+        return undefined;
+      }
+      getBars() {
+        return [];
+      }
+      start() {
+        this.release(['USDJPY'], 'test');
+      }
+      stop() {}
+    }
+    const s = createServices(config, Date.now, { marketProviders: [new Unavailable()] });
+    const realApp = await buildApp(config, s);
+    try {
+      await realApp.listen({ port: 0, host: '127.0.0.1' });
+      const received: ServerMessage[] = [];
+      const ws = new WebSocket(`ws://127.0.0.1:${(realApp.server.address() as AddressInfo).port}/ws`);
+      ws.on('message', (d) => received.push(JSON.parse(d.toString())));
+      await once(ws, 'open');
+      expect((await realApp.inject('/v1/sources')).json().instruments.USDJPY).toMatchObject({ provider: 'fred' });
+      ws.send(JSON.stringify({ op: 'subscribe', channels: ['quote:*', 'sources'] }));
+      await waitFor(() => received.some((m) => m.type === 'quotes'));
+      const usdjpy = () => received.findIndex((m) => m.type === 'quotes' && m.data.some((q) => q.id === 'USDJPY'));
+      expect(usdjpy()).toBe(-1);
+
+      startServices(s);
+      await waitFor(() => usdjpy() >= 0);
+      const announced = received.slice(0, usdjpy()).filter((m) => m.type === 'sources');
+      expect(announced.length).toBeGreaterThan(0);
+      expect(announced.at(-1)?.info.instruments.USDJPY).toBeUndefined();
+      ws.close();
+    } finally {
+      stopServices(s);
+      await realApp.close();
+    }
+  });
+
+  it('shows Bloomberg headlines without generated articles and keeps them away from Claude', async () => {
+    const realConfig = loadConfig({
+      ATLAS_SEED: '6',
+      ATLAS_LLM: 'off',
+      ATLAS_STATIC_DIR: '/nonexistent',
+      ATLAS_REAL_DATA: 'on',
+      ATLAS_COINBASE: 'off',
+      ATLAS_BLOOMBERG_FEEDS: 'markets',
+    });
+    const now = Date.UTC(2026, 11, 27, 9);
+    let clock = now;
+    const fetch = fakeFetch((url) =>
+      url.href === 'https://www.bloomberg.com/feeds/markets/news.rss'
+        ? {
+            body: bloombergFeed([{ guid: 'TESTNEWS1', title: 'Toyota Shares Jump on Upbeat Outlook', description: 'Shares rose in Tokyo.', pubDate: new Date(now - 60_000).toUTCString() }]),
+            headers: { 'content-type': 'text/xml' },
+          }
+        : undefined,
+    );
+    const s = createServices(realConfig, () => clock, { fetch });
+    const realApp = await buildApp(realConfig, s);
+    try {
+      expect((await realApp.inject('/v1/news')).json()).toEqual([]);
+      startServices(s);
+      await waitFor(() => s.newsStore.size > 0);
+      const info = (await realApp.inject('/v1/sources')).json();
+      expect(info).toMatchObject({ realData: true, demoNews: false });
+      expect(info.providers[0]).toMatchObject({ id: 'bloomberg', state: 'ok', termsUrl: 'https://www.bloomberg.com/notices/tos/' });
+      expect(fetch.calls.every((c) => c.url.startsWith('https://www.bloomberg.com/feeds/'))).toBe(true);
+
+      // 架空の経済指標・決算が発表されても、記事にはしない
+      clock += 10 * 60_000;
+      s.calendar.tick();
+      const news = (await realApp.inject('/v1/news')).json();
+      expect(news.map((a: { id: string }) => a.id)).toEqual(['bbg:TESTNEWS1']);
+      expect((await realApp.inject('/v1/news/bbg%3ATESTNEWS1')).json()).toMatchObject({ noAi: true, tickers: expect.arrayContaining(['7203.T']) });
+
+      // 利用者自身への簡易応答には使えるが、Claude のツールの結果には含めない
+      const ctx = { market: s.market, news: s.newsStore, calendar: s.calendar, analytics: s.analytics, now: () => clock, sourceOf: (id: string) => s.market.sourceOf(id) };
+      const rule = s.assistant.ruleBased('トヨタの状況は？');
+      expect(rule.answer).toContain('Toyota Shares Jump on Upbeat Outlook');
+      expect(runTool(ctx, 'search_news', { instrument_id: '7203.T' })).toEqual([]);
+      expect(JSON.stringify(TOOL_DEFS.map((t) => runTool(ctx, t.name, { instrument_ids: ['7203.T'], query: 'Toyota', direction: 'up' })))).not.toContain('Upbeat Outlook');
     } finally {
       stopServices(s);
       await realApp.close();

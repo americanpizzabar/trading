@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { getInstrument, type ProviderState, type ProviderStatus } from '@atlas/shared';
+import { getInstrument, type DataSourcesInfo, type ProviderState, type ProviderStatus } from '@atlas/shared';
 import { fmtDateTime } from '../lib/format';
 import { useSources } from '../state/sources';
 
@@ -36,6 +36,16 @@ function ProviderRow({ p }: { p: ProviderStatus }) {
       )}
     </li>
   );
+}
+
+function summary(info: DataSourcesInfo): string {
+  if (info.realData) {
+    const sim = ['SIM 表示の銘柄', ...(info.demoNews === false ? [] : ['DEMO 記事']), '経済・決算カレンダー', '財務データ'].join('、');
+    return `一部の銘柄${info.demoNews === false ? 'とニュース' : ''}は、外部から取得した実データです。それ以外（${sim}）はシミュレーションです。日次データは公表の遅れがあり、リアルタイムの価格ではありません。`;
+  }
+  const demo = 'すべての価格・ニュース・カレンダーはシミュレーション（デモ）です。';
+  if (info.access === 'public') return `${demo}実データは個人利用に限られるため、誰でも見られるこのサーバーでは使いません。使うには、サーバーに ATLAS_PASSWORD（自分専用のパスワード）と ATLAS_REAL_DATA=on を設定してください。`;
+  return `${demo}実データを使うには、サーバーを ATLAS_REAL_DATA=on で起動してください。Bloomberg のニュースと Coinbase の暗号資産は、API キーなしで使えます。`;
 }
 
 /** データの出所（実データ / シミュレーション）と、提供元ごとの状態・出典表示 */
@@ -75,9 +85,7 @@ export function DataSourcesDialog() {
         ) : (
           <>
             <p className="dim" style={{ marginTop: 0, lineHeight: 1.7 }}>
-              {info.realData
-                ? '一部の銘柄は外部の公開 API から取得した実データです。それ以外（SIM 表示の銘柄、DEMO 記事、経済・決算カレンダー、財務データ）はシミュレーションです。日次データは公表の遅れがあり、リアルタイムの価格ではありません。'
-                : 'すべての価格・ニュース・カレンダーはシミュレーション（デモ）です。実データを使うには、サーバーを ATLAS_REAL_DATA=on と各 API キーを設定して起動してください。'}
+              {summary(info)}
             </p>
             <ul className="src-list">
               {real.map((p) => (
@@ -88,7 +96,9 @@ export function DataSourcesDialog() {
                   <div className="src-head">
                     <b>{sim.name}</b>
                     <span className="src-state sim">DEMO</span>
-                    <span className="dim">{sim.instruments.length} 銘柄・ニュース・カレンダー</span>
+                    <span className="dim">
+                      {sim.instruments.length} 銘柄{info.demoNews === false ? '' : '・ニュース'}・カレンダー・財務データ
+                    </span>
                   </div>
                 </li>
               )}

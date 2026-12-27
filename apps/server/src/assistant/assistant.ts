@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getInstrument, type AssistantCitation, type AssistantMessage, type AssistantResponse } from '@atlas/shared';
 import { FALLBACK_BETA, textOf } from '../ai/claude';
 import type { HeuristicEnricher } from '../news/enrich';
-import { economicCalendar, marketOverview, newsSummary, quoteSummary, runTool, TOOL_DEFS, topMovers, type ToolContext } from './tools';
+import { economicCalendar, marketOverview, newsSummary, quoteSummary, runTool, TOOL_DEFS, topMovers, type DataKind, type ToolContext } from './tools';
 
 // AI アシスタント（仕様書 4.10）
 // - LLM あり: Claude がツールでデータを取得し、出典付きで回答する（自前のツールループ）
@@ -19,7 +19,9 @@ const SYSTEM_PROMPT = `あなたはプロ向け金融情報端末「ATLAS Termin
 - 特定銘柄の売買を推奨しない（「買うべき」「売るべき」と言わない）。客観的な情報と分析にとどめる。
 - 回答は見出しや箇条書きを使って 300〜600 字程度にまとめる。
 
-このシステムのデータはデモ用のシミュレーションです。`;
+データの種類:
+- ツールの結果で data が simulated の価格・記事・予定は、動作確認用に作られた架空のものです。使う場合は「シミュレーション」と明記し、実際の相場や出来事として説明しないでください。市場センチメント指数にも架空の値が含まれます。
+- realtime はリアルタイムの実データ、end_of_day は asOf 時点の終値の実データです。終値を使う場合は日付を添えてください。`;
 
 const MAX_TOOL_ROUNDS = 6;
 
@@ -98,7 +100,7 @@ export class Assistant {
   /** [n:ID] 引用を番号付きに置き換え、出典リストを作る */
   private finalize(text: string, allowed: Set<string>): AssistantResponse {
     const citations: AssistantCitation[] = [];
-    const answer = text.replace(/\[n:([\w-]+)\]/g, (_, id: string) => {
+    const answer = text.replace(/\[n:([\w:-]+)\]/g, (_, id: string) => {
       const article = this.ctx.news.get(id);
       if (!article || !allowed.has(id)) return '';
       let idx = citations.findIndex((c) => c.id === id);
@@ -127,9 +129,12 @@ export class Assistant {
       return `[${idx + 1}]`;
     };
     const fmtPct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+    // 実データを使っているときだけ、値の出所を添える（すべてシミュレーションなら画面の表示で足りる）
+    const mixed = this.ctx.market.instruments.some((i) => (this.ctx.sourceOf?.(i.id).kind ?? 'sim') !== 'sim');
+    const note = (data: DataKind, asOf?: string) => (!mixed ? '' : data === 'simulated' ? '［シミュレーション］' : data === 'end_of_day' && asOf ? `［${asOf.split(' ')[0]} の終値］` : '');
     const quoteLine = (id: string) => {
       const q = quoteSummary(this.ctx, id);
-      return q ? `- **${q.name}** ${q.last.toLocaleString('ja-JP')}（${fmtPct(q.changePct)}）` : null;
+      return q ? `- **${q.name}** ${q.last.toLocaleString('ja-JP')}（${fmtPct(q.changePct)}）${note(q.data, q.asOf)}` : null;
     };
     const newsLines = (opts: Parameters<typeof newsSummary>[1]) =>
       newsSummary(this.ctx, opts).map((n) => `- ${n.time} ${n.headline} ${cite(n.id, n.headline)}`);
@@ -151,25 +156,25 @@ export class Assistant {
           const movers = topMovers(this.ctx, { region: inst.region, assetClass: 'equity', direction: wantsDown ? 'down' : 'up', limit: 3 });
           if (movers.length) {
             lines.push(`${wantsDown ? '値下がり' : '値上がり'}寄与の大きい銘柄:`);
-            for (const m of movers) lines.push(`- ${m.name}（${fmtPct(m.changePct)}）`);
+            for (const m of movers) lines.push(`- ${m.name}（${fmtPct(m.changePct)}）${note(m.data)}`);
           }
         }
         lines.push('');
       }
     } else if (/指標|カレンダー|予定|発表|イベント/.test(question)) {
       const events = economicCalendar(this.ctx, { daysBack: 0, daysAhead: 2, minImportance: 2 }).slice(0, 8);
-      lines.push('### 今後の主な経済指標');
+      lines.push(`### 今後の主な経済指標${note('simulated')}`);
       for (const e of events) lines.push(`- ${e.time} [${e.country}] ${e.name}（予想 ${e.forecast ?? '-'}${e.unit} / 前回 ${e.previous ?? '-'}${e.unit}）`);
     } else if (wantsUp || wantsDown) {
       const dir = wantsDown ? 'down' : 'up';
       lines.push(`### ${wantsDown ? '値下がり' : '値上がり'}率上位（株式）`);
-      for (const m of topMovers(this.ctx, { assetClass: 'equity', direction: dir, limit: 5 })) lines.push(`- ${m.name}（${fmtPct(m.changePct)}）${m.sector ? ` ${m.sector}` : ''}`);
+      for (const m of topMovers(this.ctx, { assetClass: 'equity', direction: dir, limit: 5 })) lines.push(`- ${m.name}（${fmtPct(m.changePct)}）${m.sector ? ` ${m.sector}` : ''}${note(m.data)}`);
       const related = newsLines({ hours: 6, limit: 3, minImpact: 40 });
       if (related.length) lines.push('', '注目ニュース:', ...related);
     } else {
       const ov = marketOverview(this.ctx);
       lines.push('### マーケット概況');
-      for (const q of ov.indices.slice(0, 8)) lines.push(`- **${q.name}** ${q.last.toLocaleString('ja-JP')}（${fmtPct(q.changePct)}）`);
+      for (const q of ov.indices.slice(0, 8)) lines.push(`- **${q.name}** ${q.last.toLocaleString('ja-JP')}（${fmtPct(q.changePct)}）${note(q.data, q.asOf)}`);
       lines.push(`- センチメント指数: **${ov.sentiment.score}**（${ov.sentiment.label}）`);
       const related = newsLines({ hours: 6, limit: 4, minImpact: 40 });
       if (related.length) lines.push('', '注目ニュース:', ...related);

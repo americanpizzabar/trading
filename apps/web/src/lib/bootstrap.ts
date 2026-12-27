@@ -77,6 +77,9 @@ function onMessage(msg: ServerMessage) {
       void useNotifications.getState().loadAlerts();
       break;
     }
+    case 'sources':
+      useSources.setState({ info: msg.info });
+      break;
     case 'error':
       console.warn('[ws]', msg.message);
       break;
@@ -90,10 +93,10 @@ export function startRealtime(): void {
   started = true;
   ws.onStatus((status, latency) => useMarket.getState().setStatus(status, latency));
   ws.on(onMessage);
-  ws.subscribe(['quote:*', 'news', 'calendar']);
+  ws.subscribe(['quote:*', 'news', 'calendar', 'sources']);
   ws.connect();
   void loadSnapshots();
-  // 提供元の状態（読み込み中 → 稼働中、エラーなど）を定期的に更新する
+  // 提供元の状態は変わったときに配信される。最終取得時刻の更新と、ログイン期限の確認のために定期的にも取得する
   setInterval(() => void useSources.getState().load(), 30_000);
   api
     .health()

@@ -15,7 +15,7 @@ import { SymbolPicker } from '../components/SymbolPicker';
 import { openPanel, usePanelConfig, useLinkedSymbol } from '../workspace/controller';
 import type { PanelConfig, PanelHandle } from '../workspace/types';
 
-// 銘柄詳細（仕様書 4.4）
+// 銘柄詳細（仕様書 4.7）
 
 function FinancialChart({ data, currency }: { data: FinancialYear[]; currency: string }) {
   const [hover, setHover] = useState<number | null>(null);

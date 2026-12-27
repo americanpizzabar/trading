@@ -103,9 +103,13 @@ export abstract class DailyProvider extends MarketProvider {
     const transient: string[] = [];
     const released: string[] = [];
     let permanentMsg: string | null = null;
+    const firstLoad = this.state === 'starting';
+    let done = 0;
     for (const e of this.entries.values()) {
       if (this.stopped) return;
       if (this.isReleased(e.inst.id)) continue;
+      if (firstLoad) this.setState('starting', `初回データを取得中（${done}/${this.entries.size}）`);
+      done++;
       const lastBar = e.bars.last('1d');
       try {
         const bars = await this.fetchDaily(e.inst, e.source, lastBar ? lastBar.time : null);
@@ -113,7 +117,7 @@ export abstract class DailyProvider extends MarketProvider {
         const q = quoteFromDaily(e.inst.id, e.inst.decimals, e.bars.get('1d', 2), (b) => this.closeTimeOf(b.time, e.inst));
         if (q && (!e.quote || q.ts !== e.quote.ts || q.last !== e.quote.last)) {
           e.quote = q;
-          // 取得できた銘柄から順に配信する（全銘柄の取得には数十秒かかることがある）
+          // 取得できた銘柄から順に配信する（全銘柄の取得には数分かかることがある）
           this.touch();
           this.emit('quotes', [q]);
         }

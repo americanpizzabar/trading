@@ -23,6 +23,8 @@ export interface HubOptions {
   welcome: () => ServerMessage;
   snapshot: (id: string) => Quote | undefined;
   allQuoteIds: () => string[];
+  /** 画面が接続されたとき */
+  onConnect?: () => void;
 }
 
 const ALL_QUOTES = 'quote:*';
@@ -63,6 +65,7 @@ export class WsHub {
     socket.on('close', () => this.clients.delete(client));
     socket.on('error', () => this.clients.delete(client));
     this.send(client, this.opts.welcome());
+    this.opts.onConnect?.();
   }
 
   private onMessage(client: Client, raw: string): void {

@@ -8,9 +8,11 @@ export interface NewsQuery {
   before?: number;
   sinceMs?: number;
   limit?: number;
+  /** 外部の AI に渡す検索。提供元の利用条件で渡せない記事（noAi）を除く */
+  forAi?: boolean;
 }
 
-/** メモリ上のニュースストア（新しい順）。本番では OpenSearch 等に置き換える。 */
+/** メモリ上のニュースストア（新しい順）。サーバーを止めると消える */
 export class NewsStore {
   private items: NewsArticle[] = [];
   private readonly byId = new Map<string, NewsArticle>();
@@ -40,6 +42,14 @@ export class NewsStore {
     return cur;
   }
 
+  remove(id: string): void {
+    const cur = this.byId.get(id);
+    if (!cur) return;
+    this.byId.delete(id);
+    const i = this.items.indexOf(cur);
+    if (i >= 0) this.items.splice(i, 1);
+  }
+
   query(q: NewsQuery = {}): NewsArticle[] {
     const limit = Math.min(q.limit ?? 100, 500);
     const needle = q.q?.trim().toLowerCase();
@@ -50,6 +60,7 @@ export class NewsStore {
       if (q.instrumentId && !a.tickers.includes(q.instrumentId)) continue;
       if (q.region && !a.regions.includes(q.region)) continue;
       if (q.minImpact !== undefined && (a.impact ?? 0) < q.minImpact) continue;
+      if (q.forAi && a.noAi) continue;
       if (needle) {
         const hay = `${a.headline} ${a.headlineJa ?? ''} ${a.body}`.toLowerCase();
         if (!needle.split(/\s+/).every((w) => hay.includes(w))) continue;

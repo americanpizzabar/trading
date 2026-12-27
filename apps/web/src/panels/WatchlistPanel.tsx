@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { arrow, dirClass, flag, fmtPct, fmtPrice, fmtSigned, fmtVolume } from '../lib/format';
 import { useQuote } from '../state/market';
 import { useSettings } from '../state/settings';
+import { sourceOf, useSources } from '../state/sources';
 import { Flash } from '../components/Flash';
 import { SourceTag } from '../components/SourceTag';
 import { LinkPicker } from '../components/LinkPicker';
@@ -28,11 +29,14 @@ const GROUPS: Array<[Group, string]> = [
 
 function useSparklines(ids: string[]) {
   const [data, setData] = useState<Record<string, number[]>>({});
-  const key = ids.join(',');
+  const info = useSources((s) => s.info);
+  // 分足のない銘柄（J-Quants・FRED）は、日足の終値で描く
+  const intervals = ids.map((id) => [id, sourceOf(info, id).dailyOnly ? '1d' : '15m'] as const);
+  const key = intervals.join(';');
   useEffect(() => {
     let cancelled = false;
     const load = () =>
-      Promise.all(ids.map((id) => api.bars(id, '15m', 64).then((b) => [id, b.map((x) => x.close)] as const).catch(() => [id, []] as const))).then((entries) => {
+      Promise.all(intervals.map(([id, interval]) => api.bars(id, interval, 64).then((b) => [id, b.map((x) => x.close)] as const).catch(() => [id, []] as const))).then((entries) => {
         if (!cancelled) setData(Object.fromEntries(entries));
       });
     void load();
@@ -160,7 +164,9 @@ export function WatchlistPanel({ panel }: { panel: PanelHandle }) {
           <thead>
             <tr>
               <th>銘柄</th>
-              <th className="cq-420">日中</th>
+              <th className="cq-420" title="直近 64 本の値動き。分足のある銘柄は 15 分足、日次データの銘柄は日足">
+                推移
+              </th>
               <th>現在値</th>
               <th className="cq-500">前日比</th>
               <th>騰落率</th>

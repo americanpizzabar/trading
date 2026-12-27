@@ -2,11 +2,12 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 import { dirClass, flag, fmtCountdown, fmtDate, fmtHm, fmtNum, jstDayKey } from '../lib/format';
 import { useNow } from '../lib/hooks';
 import { useCalendar } from '../state/calendar';
+import { SimMark } from '../components/SourceTag';
 import { Stars } from '../components/Stars';
 import { usePanelConfig } from '../workspace/controller';
 import type { PanelConfig, PanelHandle } from '../workspace/types';
 
-// 経済指標カレンダー（仕様書 4.7）
+// 経済指標カレンダー（仕様書 4.1.4）
 
 interface EcoConfig extends PanelConfig {
   country: string;
@@ -61,6 +62,7 @@ export function EconomicPanel({ panel }: { panel: PanelHandle }) {
           <option value={2}>★★ 以上</option>
           <option value={3}>★★★ のみ</option>
         </select>
+        <SimMark note="経済指標の日程・予想・結果はシミュレーションです。実際の発表とは異なります" />
         <span className="spacer" />
         <button className="btn" onClick={() => nowRowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
           現在へ

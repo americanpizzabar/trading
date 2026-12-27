@@ -1,4 +1,4 @@
-import { INSTRUMENTS, type Bar, type Instrument, type InstrumentSource } from '@atlas/shared';
+import { DEFAULT_WATCHLIST, INSTRUMENTS, type Bar, type Instrument, type InstrumentSource } from '@atlas/shared';
 import { DailyProvider, parseDate, ymd, type DailyProviderOptions } from './daily';
 import { getJson, HttpError, RequestQueue, type FetchFn } from './http';
 
@@ -28,7 +28,9 @@ export interface JQuantsOptions extends DailyProviderOptions {
   apiKey: string;
   fetch?: FetchFn;
   baseUrl?: string;
-  /** リクエスト間隔（プランごとのレート制限対策） */
+  /** 1 分あたりのリクエスト数の上限。無料プラン 5、Light 60、Standard 120、Premium 500 */
+  requestsPerMinute?: number;
+  /** リクエスト間隔を直接指定する（テスト用） */
   minIntervalMs?: number;
   /** 429 を受けたときの待ち時間 */
   rateLimitWaitMs?: number;
@@ -36,6 +38,9 @@ export interface JQuantsOptions extends DailyProviderOptions {
 }
 
 const MAX_PAGES = 20;
+
+/** 1 分間のスライディングウィンドウで上限を超えないリクエスト間隔（8% の余裕を持たせる） */
+export const intervalFor = (requestsPerMinute: number): number => Math.ceil((60_000 / Math.max(1, requestsPerMinute)) * 1.08);
 
 /** 銘柄 ID → J-Quants の 5 桁コード（例: 7203.T → 72030） */
 export function jquantsCode(inst: Instrument): string | null {
@@ -57,13 +62,14 @@ export function toBar(r: JQBar): Bar | null {
 /**
  * J-Quants（日本取引所グループ）: 日本株の日足と TOPIX。
  * 契約プランにより提供期間・遅延（無料プランは約 12 週間遅れ）が異なるため、
- * 画面では「終値（日付）」として表示する。
+ * 画面では「終値（日付）」として表示する。TOPIX は Light 以上のプランでのみ取得できる。
+ * 無料プランは 1 分に 5 回までのため、30 銘柄の初回取得に 6〜7 分かかる。
  */
 export class JQuantsProvider extends DailyProvider {
   readonly id = 'jquants' as const;
   readonly name = 'J-Quants';
   readonly description = '日本株・TOPIX（日次、契約プランにより遅延あり）';
-  override readonly attribution = '株価データ: J-Quants API（株式会社 JPX 総研）。契約プランの利用条件に従って利用してください。';
+  override readonly attribution = '株価データ: J-Quants API（株式会社 JPX 総研）。個人の私的利用に限ります。データの再配信・公開はできません。';
   override readonly termsUrl = 'https://jpx-jquants.com/';
 
   private readonly apiKey: string;
@@ -79,15 +85,18 @@ export class JQuantsProvider extends DailyProvider {
     this.fetchFn = opts.fetch ?? ((u, i) => fetch(u, i));
     this.baseUrl = (opts.baseUrl ?? 'https://api.jquants.com/v2').replace(/\/$/, '');
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-    this.queue = new RequestQueue(opts.minIntervalMs ?? 1000, this.sleep);
-    this.rateLimitWaitMs = opts.rateLimitWaitMs ?? 30_000;
+    this.queue = new RequestQueue(opts.minIntervalMs ?? intervalFor(opts.requestsPerMinute ?? 5), this.sleep);
+    // 公式の案内どおり、429 のあとは 2 分待つ（429 になったリクエストも回数に数えられるため）
+    this.rateLimitWaitMs = opts.rateLimitWaitMs ?? 120_000;
 
-    const tpx = INSTRUMENTS.find((i) => i.id === 'TPX');
-    if (tpx) this.add(tpx, { provider: 'jquants', kind: 'eod', dailyOnly: true, closeOnly: false, ref: 'TOPIX' });
-    for (const inst of INSTRUMENTS) {
+    // 時間がかかるため、最初に見ることの多い銘柄から取得する。無料プランで取れない TOPIX は最後
+    const rank = (i: Instrument) => (DEFAULT_WATCHLIST.includes(i.id) ? DEFAULT_WATCHLIST.indexOf(i.id) : DEFAULT_WATCHLIST.length);
+    for (const inst of [...INSTRUMENTS].sort((a, b) => rank(a) - rank(b))) {
       const code = jquantsCode(inst);
       if (code) this.add(inst, { provider: 'jquants', kind: 'eod', dailyOnly: true, closeOnly: false, ref: code });
     }
+    const tpx = INSTRUMENTS.find((i) => i.id === 'TPX');
+    if (tpx) this.add(tpx, { provider: 'jquants', kind: 'eod', dailyOnly: true, closeOnly: false, ref: 'TOPIX' });
   }
 
   protected closeTimeOf(dayStartSec: number): number {
@@ -129,7 +138,7 @@ export class JQuantsProvider extends DailyProvider {
       return await this.queue.run(() => getJson<T>(this.fetchFn, url, { headers: { 'x-api-key': this.apiKey } }));
     } catch (err) {
       if (err instanceof HttpError && err.status === 429 && attempt < 2) {
-        await this.sleep(this.rateLimitWaitMs * (attempt + 1));
+        await this.sleep(this.rateLimitWaitMs);
         return this.request<T>(url, attempt + 1);
       }
       throw err;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PROVIDER_LABEL, sourceOf, useSource, useSources } from '../state/sources';
+import { PROVIDER_LABEL, sourceOf, useProvider, useSource, useSources } from '../state/sources';
 import { SourceTag } from '../components/SourceTag';
 import {
   AreaSeries,
@@ -37,6 +37,7 @@ import {
   type Series,
 } from '@atlas/shared';
 import { api } from '../lib/api';
+import { chartView, isDaily, type ChartStyle } from '../lib/chartView';
 import { fmtPct, fmtPrice, fmtVolume, dirClass } from '../lib/format';
 import { useMarket } from '../state/market';
 import { useNews } from '../state/news';
@@ -50,7 +51,6 @@ import type { PanelConfig, PanelHandle } from '../workspace/types';
 
 // チャートパネル（仕様書 4.3）
 
-type ChartStyle = 'candle' | 'bar' | 'line' | 'area' | 'heikin';
 interface IndicatorInst {
   uid: string;
   id: string;
@@ -175,8 +175,8 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
   const inst = getInstrument(symbol);
   const decimals = inst?.decimals ?? 2;
   const source = useSource(symbol);
-  // 日次データの銘柄（J-Quants・FRED など）には分足がない
-  const dailyOnlyIntraday = source.dailyOnly && cfg.interval !== '1d' && cfg.interval !== '1w';
+  const provider = useProvider(source.provider);
+  const { interval, style } = chartView(source, cfg, cfg.compare.length > 0);
   const theme = useSettings((s) => s.theme);
   const scheme = useSettings((s) => s.scheme);
 
@@ -187,11 +187,12 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
   const [data, setData] = useState<{ key: string; bars: Bar[] } | null>(null);
   const [compareData, setCompareData] = useState<Record<string, Bar[]>>({});
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   const [tool, setTool] = useState<'none' | 'hline' | 'alert'>('none');
   const [legend, setLegend] = useState<LegendState>({ bar: null, prevClose: null, idx: -1 });
   const [editing, setEditing] = useState<string | null>(null);
 
-  const dataKey = `${symbol}:${cfg.interval}`;
+  const dataKey = `${symbol}:${interval}`;
   const indicatorsKey = JSON.stringify(cfg.indicators);
   const compareKey = cfg.compare.join(',');
 
@@ -200,9 +201,9 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
     let cancelled = false;
     setError(null);
     api
-      .bars(symbol, cfg.interval, LIMITS[cfg.interval])
+      .bars(symbol, interval, LIMITS[interval])
       .then((bars) => {
-        if (!cancelled) setData({ key: `${symbol}:${cfg.interval}`, bars });
+        if (!cancelled) setData({ key: `${symbol}:${interval}`, bars });
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
@@ -210,7 +211,14 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
     return () => {
       cancelled = true;
     };
-  }, [symbol, cfg.interval]);
+  }, [symbol, interval, reload]);
+
+  // 提供元の読み込みを待っていた銘柄は、最初の価格が届いたら足を取り直す
+  const waiting = data?.key === dataKey && data.bars.length === 0;
+  const hasQuote = useMarket((s) => s.quotes[symbol] != null);
+  useEffect(() => {
+    if (waiting && hasQuote) setReload((n) => n + 1);
+  }, [waiting, hasQuote]);
 
   useEffect(() => {
     let cancelled = false;
@@ -218,7 +226,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
       setCompareData({});
       return;
     }
-    Promise.all(cfg.compare.map((id) => api.bars(id, cfg.interval, LIMITS[cfg.interval]).then((b) => [id, b] as const)))
+    Promise.all(cfg.compare.map((id) => api.bars(id, interval, LIMITS[interval]).then((b) => [id, b] as const)))
       .then((entries) => {
         if (!cancelled) setCompareData(Object.fromEntries(entries));
       })
@@ -227,15 +235,14 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareKey, cfg.interval]);
+  }, [compareKey, interval]);
 
   // ---- チャート構築 ----
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !data || data.key !== dataKey) return;
     const c = themeColors();
-    const interval = cfg.interval;
-    const intraday = interval !== '1d' && interval !== '1w';
+    const intraday = !isDaily(interval);
     const comparing = cfg.compare.length > 0;
 
     const chart = createChart(el, {
@@ -286,7 +293,6 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
 
     // メイン系列
     let main: ISeriesApi<SeriesType>;
-    const style: ChartStyle = comparing ? 'line' : cfg.style;
     if (style === 'candle' || style === 'heikin') {
       main = chart.addSeries(CandlestickSeries, {
         upColor: c.up,
@@ -443,7 +449,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
       chart.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, dataKey, compareData, cfg.style, indicatorsKey, cfg.volume, theme, scheme]);
+  }, [data, dataKey, compareData, style, indicatorsKey, cfg.volume, theme, scheme]);
 
   // ---- 水平線・アラート線 ----
   const lines = cfg.lines[symbol] ?? [];
@@ -479,7 +485,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
     if (cfg.newsMarkers && cfg.compare.length === 0) {
       const seen = new Set<number>();
       for (const a of related) {
-        const b = bucketOf(a.publishedAt, cfg.interval);
+        const b = bucketOf(a.publishedAt, interval);
         if (!times.has(b) || seen.has(b)) continue;
         seen.add(b);
         const s = a.sentiment ?? 0;
@@ -498,7 +504,7 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
     if (!rt.markers) rt.markers = createSeriesMarkers(rt.main, markers);
     else rt.markers.setMarkers(markers);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rtVersion, related, cfg.newsMarkers, cfg.interval]);
+  }, [rtVersion, related, cfg.newsMarkers, interval]);
 
   // ---- クリック操作（ニュース・水平線・アラート） ----
   const toolRef = useRef(tool);
@@ -547,9 +553,6 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
   useEffect(() => {
     const rt = rtRef.current;
     if (!rt) return;
-    const interval = cfg.interval;
-    const comparing = cfg.compare.length > 0;
-    const style: ChartStyle = comparing ? 'line' : cfg.style;
     const colors = themeColors();
     const params = cfg.indicators.map((it) => ({ it, def: getIndicator(it.id) }));
     return useMarket.subscribe((s, prev) => {
@@ -646,14 +649,20 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
         <SymbolPicker value={symbol} onChange={setSymbol} />
         <div className="seg" role="group" aria-label="時間足">
           {INTERVALS.map(([iv, label]) => (
-            <button key={iv} className={cfg.interval === iv ? 'on' : ''} onClick={() => update({ interval: iv })}>
+            <button
+              key={iv}
+              className={interval === iv ? 'on' : ''}
+              onClick={() => update({ interval: iv })}
+              disabled={source.dailyOnly && !isDaily(iv)}
+              title={source.dailyOnly && !isDaily(iv) ? `${PROVIDER_LABEL[source.provider] ?? source.provider} のデータは 1 日 1 本のため、日足と週足だけです` : undefined}
+            >
               {label}
             </button>
           ))}
         </div>
-        <select className="select" value={cfg.style} onChange={(e) => update({ style: e.target.value as ChartStyle })} aria-label="チャート種別">
+        <select className="select" value={source.closeOnly ? style : cfg.style} onChange={(e) => update({ style: e.target.value as ChartStyle })} aria-label="チャート種別">
           {STYLES.map(([s, label]) => (
-            <option key={s} value={s}>
+            <option key={s} value={s} disabled={source.closeOnly && s !== 'line' && s !== 'area'}>
               {label}
             </option>
           ))}
@@ -721,7 +730,10 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
             </span>
             <span className="muted">{inst?.nameJa}</span>
             <SourceTag id={symbol} />
-            <span className="dim">· {INTERVALS.find(([iv]) => iv === cfg.interval)?.[1]}</span>
+            <span className="dim">
+              · {INTERVALS.find(([iv]) => iv === interval)?.[1]}
+              {source.closeOnly ? '（終値のみ）' : ''}
+            </span>
             {lb && (
               <span className="num">
                 <span className="dim">始</span> {fmtPrice(lb.open, decimals)} <span className="dim">高</span> {fmtPrice(lb.high, decimals)} <span className="dim">安</span>{' '}
@@ -806,14 +818,10 @@ export function ChartPanel({ panel }: { panel: PanelHandle }) {
           </div>
         </div>
         {tool !== 'none' && <div className="chart-hint">{tool === 'hline' ? 'チャートをクリックして水平線を引く（Esc で解除）' : 'クリックした価格でアラートを設定'}</div>}
-        {dailyOnlyIntraday && (
+        {waiting && !error && (
           <div className="chart-notice">
-            <div>
-              この銘柄は {PROVIDER_LABEL[source.provider] ?? source.provider} の日次データ（{source.closeOnly ? '終値のみ' : '日足'}）のため、分足・時間足はありません。
-            </div>
-            <button className="btn active" onClick={() => update({ interval: '1d' })}>
-              日足で表示
-            </button>
+            <div>{source.kind === 'sim' ? '表示できる価格がありません' : `${PROVIDER_LABEL[source.provider] ?? source.provider} から価格を読み込んでいます。届くと自動で表示します`}</div>
+            {source.kind !== 'sim' && provider?.message && <div className="dim">{provider.message}</div>}
           </div>
         )}
         {error && <div className="empty">チャートを読み込めませんでした: {error}</div>}

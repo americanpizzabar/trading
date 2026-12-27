@@ -38,7 +38,7 @@ export const FRED_SERIES: Record<string, SeriesMap> = {
   NATGAS: { series: 'DHHNGSP', closeHourUtc: 19 },
 };
 
-/** 第三者の著作物を含む系列（ATLAS_FRED_PERSONAL_SERIES=on のときのみ。個人利用に限る） */
+/** 第三者の著作物を含む系列（個人利用に限る。ATLAS_FRED_PERSONAL_SERIES=off で使わない） */
 export const FRED_PERSONAL_SERIES: Record<string, SeriesMap> = {
   SPX: { series: 'SP500', closeHourUtc: 21, note: PERSONAL_NOTE },
   DJI: { series: 'DJIA', closeHourUtc: 21, note: PERSONAL_NOTE },
@@ -78,7 +78,7 @@ const closeBar = (time: number, close: number): Bar => ({ time, open: close, hig
 export class FredProvider extends DailyProvider {
   readonly id = 'fred' as const;
   readonly name = 'FRED';
-  readonly description = '為替・米国債利回り・原油（日次、終値のみ）';
+  readonly description = '為替・米国債利回り・原油・主要指数（日次、終値のみ）';
   override readonly attribution =
     'This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.';
   override readonly termsUrl = 'https://fred.stlouisfed.org/docs/api/terms_of_use.html';
