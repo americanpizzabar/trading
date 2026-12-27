@@ -1,0 +1,6 @@
+{
+  // 公開用ビルドの型チェック。テストは含めない（Vercel は apps/web の依存だけを入れるため、vitest がない）。
+  // テストの型は tsconfig.json を使う npm run typecheck で確認する
+  "extends": "./tsconfig.json",
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+}
