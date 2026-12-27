@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import type { LlmEnricher } from '@atlas/engine';
 import type { Instrument, NewsArticle } from '@atlas/shared';
 import { FALLBACK_BETA, textOf } from '../ai/claude';
 
@@ -43,7 +44,7 @@ function isEnrichOutput(v: unknown): v is EnrichOutput {
   );
 }
 
-export class ClaudeEnricher {
+export class ClaudeEnricher implements LlmEnricher {
   private readonly systemPrompt: string;
   private readonly known: Set<string>;
   private inFlight = 0;

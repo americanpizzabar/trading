@@ -146,18 +146,43 @@ ${message ? `<p role="alert">${message}</p>` : ''}
 
 const LOGIN_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
+/** ログイン画面を返す */
+export function sendLoginPage(reply: FastifyReply, status: number, message: string | null): FastifyReply {
+  return reply.code(status).header('content-security-policy', LOGIN_CSP).header('cache-control', 'no-store').type('text/html; charset=utf-8').send(loginPage(message));
+}
+
+/** ログインの送信内容（application/x-www-form-urlencoded）を読めるようにする */
+export function acceptForms(app: FastifyInstance): void {
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4_096 }, (_req, body, done) => {
+    done(null, Object.fromEntries(new URLSearchParams(String(body))));
+  });
+}
+
+/** 送信されたパスワード。設定側のパスワードも前後の空白を除いているため、入力側でも除く */
+export function submittedPassword(req: FastifyRequest): string {
+  const { password } = (req.body ?? {}) as { password?: unknown };
+  return typeof password === 'string' ? password.trim() : '';
+}
+
+/** どの応答にも付けるヘッダー（検索に載せない・ほかのサイトに埋め込ませない） */
+export function privateHeaders(reply: FastifyReply): void {
+  reply.header('x-robots-tag', 'noindex, nofollow').header('x-frame-options', 'DENY').header('x-content-type-options', 'nosniff');
+}
+
 export interface AccessControl {
   mode: AccessMode;
+  /** パスワード制で、ログイン済みか */
+  signedIn(cookie: string | undefined): boolean;
   /** WebSocket の接続を受け付けてよいか */
   allowUpgrade(req: IncomingMessage): boolean;
 }
 
 /** アクセス範囲に応じた制限をアプリに組み込む。ルートを登録する前に呼ぶ */
 export function installAccessControl(app: FastifyInstance, settings: AccessSettings, now: () => number = Date.now): AccessControl {
-  if (settings.mode === 'public') return { mode: 'public', allowUpgrade: () => true };
+  if (settings.mode === 'public') return { mode: 'public', signedIn: () => false, allowUpgrade: () => true };
   if (settings.mode === 'loopback' || !settings.password) {
     // ほかのサイトのページから、このパソコンのサーバーに接続させない
-    return { mode: 'loopback', allowUpgrade: (req) => !req.headers.origin || isLoopbackOrigin(req.headers.origin) || sameSite(req) };
+    return { mode: 'loopback', signedIn: () => false, allowUpgrade: (req) => !req.headers.origin || isLoopbackOrigin(req.headers.origin) || sameSite(req) };
   }
 
   const gate = new SessionGate(settings.password, now);
@@ -167,15 +192,10 @@ export function installAccessControl(app: FastifyInstance, settings: AccessSetti
   const isHttps = (req: FastifyRequest) => req.protocol === 'https' || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
   const setCookie = (req: FastifyRequest, reply: FastifyReply, value: string, maxAgeSec: number) =>
     reply.header('set-cookie', `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax${isHttps(req) ? '; Secure' : ''}`);
-  const page = (reply: FastifyReply, status: number, message: string | null) =>
-    reply.code(status).header('content-security-policy', LOGIN_CSP).header('cache-control', 'no-store').type('text/html; charset=utf-8').send(loginPage(message));
-
-  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 4_096 }, (_req, body, done) => {
-    done(null, Object.fromEntries(new URLSearchParams(String(body))));
-  });
+  acceptForms(app);
 
   app.addHook('onRequest', async (req, reply) => {
-    reply.header('x-robots-tag', 'noindex, nofollow').header('x-frame-options', 'DENY').header('x-content-type-options', 'nosniff');
+    privateHeaders(reply);
     const path = req.url.split('?')[0] ?? '';
     if (path === '/login' || path === '/logout' || path === '/v1/health') return;
     if (signedIn(req.headers.cookie)) return;
@@ -183,15 +203,13 @@ export function installAccessControl(app: FastifyInstance, settings: AccessSetti
     return reply.redirect('/login', 302);
   });
 
-  app.get('/login', async (req, reply) => (signedIn(req.headers.cookie) ? reply.redirect('/', 302) : page(reply, 200, null)));
+  app.get('/login', async (req, reply) => (signedIn(req.headers.cookie) ? reply.redirect('/', 302) : sendLoginPage(reply, 200, null)));
 
   app.post('/login', async (req, reply) => {
-    if (limiter.blocked(req.ip)) return page(reply, 429, '失敗が続いたため、一時的にログインを止めています。10 分ほど待ってからお試しください。');
-    const password = (req.body as { password?: unknown } | null)?.password;
-    // 設定側のパスワードも前後の空白を除いているため、入力側でも除く
-    if (typeof password !== 'string' || !gate.check(password.trim())) {
+    if (limiter.blocked(req.ip)) return sendLoginPage(reply, 429, '失敗が続いたため、一時的にログインを止めています。10 分ほど待ってからお試しください。');
+    if (!gate.check(submittedPassword(req))) {
       limiter.fail(req.ip);
-      return page(reply, 401, 'パスワードが違います。');
+      return sendLoginPage(reply, 401, 'パスワードが違います。');
     }
     setCookie(req, reply, gate.issue(), SESSION_MS / 1000);
     return reply.redirect('/', 303);
@@ -204,6 +222,7 @@ export function installAccessControl(app: FastifyInstance, settings: AccessSetti
 
   return {
     mode: 'password',
+    signedIn,
     allowUpgrade: (req) => signedIn(req.headers.cookie) && (!req.headers.origin || sameSite(req)),
   };
 }

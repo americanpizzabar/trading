@@ -1,6 +1,8 @@
 **/node_modules
 **/dist
 **/.vite
+**/.vercel
+**/.server
 **/coverage
 **/*.log
 **/*.test.ts

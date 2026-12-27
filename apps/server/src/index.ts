@@ -11,7 +11,7 @@ const config = loadConfig();
 const services = createServices(config);
 const app = await buildApp(config, services);
 
-if (config.realData.blocked) {
+if (config.realDataBlocked) {
   app.log.warn('ATLAS_REAL_DATA=on は無視されました: 誰でも見られるサーバーでは実データを使いません。ATLAS_PASSWORD（12 文字以上）を設定してください');
 }
 startServices(services);

@@ -6,11 +6,13 @@ FROM node:22-bookworm-slim AS web
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
+COPY packages/engine/package.json packages/engine/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
+COPY packages/engine packages/engine
 COPY apps/web apps/web
 # Web と API は同じオリジンで配信するため、API の URL は指定しない
 RUN npm run build -w @atlas/web
@@ -24,11 +26,13 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/shared/package.json packages/shared/
+COPY packages/engine/package.json packages/engine/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --omit=dev --no-audit --no-fund -w @atlas/server && npm cache clean --force
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
+COPY packages/engine packages/engine
 COPY apps/server apps/server
 COPY --from=web /app/apps/web/dist apps/web/dist
 

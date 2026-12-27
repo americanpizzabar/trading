@@ -1,6 +1,6 @@
 {
   "name": "@atlas/web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@atlas/engine": "*",
     "@atlas/shared": "*",
     "d3-geo": "^3.1.2",
     "d3-hierarchy": "^3.1.3",

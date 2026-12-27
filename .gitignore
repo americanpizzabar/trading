@@ -7,3 +7,6 @@ dist/
 coverage/
 .DS_Store
 .vite/
+.vercel/
+# 中継サーバーをまとめたもの（npm run build:vercel）
+.server/

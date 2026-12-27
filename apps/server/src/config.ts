@@ -1,22 +1,16 @@
+import { BLOOMBERG_SECTIONS, type EngineSettings } from '@atlas/engine';
 import type { AccessMode } from '@atlas/shared';
 import { isLoopbackHost } from './access';
-import { DEFAULT_MODEL, type LlmSettings } from './ai/claude';
-import { BLOOMBERG_SECTIONS } from './providers/bloomberg';
+import { DEFAULT_MODEL, type LlmSettings } from './ai/settings';
 
-export interface Config {
+export interface Config extends EngineSettings {
   port: number;
   host: string;
   access: AccessSettings;
-  seed: number;
-  simSpeed: number;
-  respectMarketHours: boolean;
-  newsIntervalMs: [number, number];
   staticDir: string | null;
   llm: LlmSettings;
-  /** 実データ（外部 API）の設定 */
-  realData: RealDataSettings;
-  /** デモ（生成）ニュースを流すか */
-  demoNews: boolean;
+  /** ATLAS_REAL_DATA=on だが、誰でも見られるサーバーのため実データを止めている */
+  realDataBlocked: boolean;
 }
 
 /**
@@ -28,26 +22,6 @@ export interface Config {
 export interface AccessSettings {
   mode: AccessMode;
   password: string | null;
-}
-
-export interface RealDataSettings {
-  /** ATLAS_REAL_DATA=on で有効。無効時はすべてシミュレーション */
-  enabled: boolean;
-  /** ATLAS_REAL_DATA=on だが、誰でも見られるサーバーのため止めている */
-  blocked: boolean;
-  /** Bloomberg の公式 RSS（キー不要）。ATLAS_BLOOMBERG_RSS=off で無効 */
-  bloomberg: boolean;
-  /** 取得する分野（BLOOMBERG_SECTIONS のキー） */
-  bloombergFeeds: string[];
-  /** Coinbase Exchange の公開 API（キー不要）。ATLAS_COINBASE=off で無効 */
-  coinbase: boolean;
-  jquantsApiKey: string | null;
-  /** J-Quants の 1 分あたりのリクエスト数。無料プランは 5 */
-  jquantsPerMinute: number;
-  fredApiKey: string | null;
-  edinetApiKey: string | null;
-  /** FRED の第三者著作物の系列（S&P 500・日経平均など、個人利用に限る）。ATLAS_FRED_PERSONAL_SERIES=off で無効 */
-  fredPersonalSeries: boolean;
 }
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -94,9 +68,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       assistantModel: env.ATLAS_ASSISTANT_MODEL ?? DEFAULT_MODEL,
       enrichModel: env.ATLAS_ENRICH_MODEL ?? DEFAULT_MODEL,
     },
+    realDataBlocked: wanted && !realEnabled,
     realData: {
       enabled: realEnabled,
-      blocked: wanted && !realEnabled,
+      ...(wanted && !realEnabled ? { disabledReason: '誰でも見られるサーバーのため無効。ATLAS_PASSWORD を設定すると有効になります' } : {}),
       bloomberg,
       bloombergFeeds: feeds ? feeds.split(',').map((s) => s.trim().toLowerCase()).filter((s) => s in BLOOMBERG_SECTIONS) : Object.keys(BLOOMBERG_SECTIONS),
       coinbase: !off(env.ATLAS_COINBASE),

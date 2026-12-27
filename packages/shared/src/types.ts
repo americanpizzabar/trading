@@ -127,6 +127,44 @@ export interface DataSourcesInfo {
   instruments: Record<string, InstrumentSource>;
 }
 
+/**
+ * 中継サーバーの状態。中継サーバーは実データを取りに行くだけで、価格などの計算はブラウザーの中で行う
+ * （接続を開いたままにできない無料のホスティング向け。例: Vercel）
+ */
+export interface RelayInfo {
+  /** password: ログインした人だけが実データを使える / public: パスワードが未設定で、実データは使えない */
+  access: 'password' | 'public';
+  signedIn: boolean;
+  /** 設定の誤り。直すまで実データは使えない */
+  problem: string | null;
+  /** 使える実データ（ログイン済みのときだけ） */
+  realData: RelayRealData | null;
+}
+
+export interface RelayRealData {
+  /** Bloomberg の RSS の分野。空なら使わない */
+  bloombergFeeds: string[];
+  coinbase: boolean;
+  fred: boolean;
+  fredPersonalSeries: boolean;
+  jquants: boolean;
+  jquantsPerMinute: number;
+  edinet: boolean;
+  /** 本物のニュースに架空の記事を混ぜるか */
+  demoNews: boolean;
+}
+
+/** GET /v1/health */
+export interface HealthInfo {
+  ok: boolean;
+  demo?: boolean;
+  llm?: boolean;
+  connections?: number;
+  uptimeSec?: number;
+  /** 中継サーバーの場合だけ */
+  relay?: RelayInfo;
+}
+
 export type NewsUrgency = 'FLASH' | 'BREAKING' | 'NORMAL';
 
 export interface NewsArticle {

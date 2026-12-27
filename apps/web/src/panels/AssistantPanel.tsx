@@ -141,7 +141,7 @@ export function AssistantPanel(_props: { panel: PanelHandle }) {
     <div className="panel">
       <div className="panel-toolbar">
         <span className="title">AI アシスタント</span>
-        <span className={`badge ${llm ? 'ai' : ''}`} title={llm ? 'Claude API に接続しています' : 'API キー未設定のため、ルールベースで回答します'}>
+        <span className={`badge ${llm ? 'ai' : ''}`} title={llm ? 'Claude API に接続しています' : '決まった規則で、市場データとニュースを要約して回答します'}>
           {llm ? 'Claude 接続中' : '簡易モード'}
         </span>
         <span className="spacer" />

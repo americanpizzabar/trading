@@ -1,6 +1,6 @@
 {
   "name": "atlas-terminal",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "concurrently -k -n server,web -c yellow,cyan \"npm run dev -w @atlas/server\" \"npm run dev -w @atlas/web\"",
     "build": "npm run build -w @atlas/web",
+    "build:vercel": "npm run build -w @atlas/web && npm run build:relay -w @atlas/server",
     "start": "npm run start -w @atlas/server",
     "test": "vitest run",
     "test:watch": "vitest",

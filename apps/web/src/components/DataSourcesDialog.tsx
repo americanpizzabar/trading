@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { getInstrument, type DataSourcesInfo, type ProviderState, type ProviderStatus } from '@atlas/shared';
+import { useBackend } from '../lib/backend';
 import { fmtDateTime } from '../lib/format';
 import { useSources } from '../state/sources';
 
@@ -38,6 +39,67 @@ function ProviderRow({ p }: { p: ProviderStatus }) {
   );
 }
 
+/** Vercel が案内用に用意している、プロジェクトを選んで環境変数の画面を開くリンク */
+const VERCEL_ENV_PAGE = 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%5Bproject%5D%2Fsettings%2Fenvironment-variables&title=ATLAS+Terminal';
+
+/** この画面の中で動かしているとき（Vercel など）の、実データへの切り替え方 */
+function BrowserModeGuide() {
+  const { mode, relay, problem } = useBackend();
+  if (mode !== 'browser' || relay?.signedIn) return null;
+  if (problem === 'absent') {
+    return (
+      <p className="mode-guide dim">
+        価格とニュースは、すべて架空の値（デモ）です。この公開先には、実データを取りに行くサーバーがありません。
+      </p>
+    );
+  }
+  if (!relay) {
+    return (
+      <p className="mode-guide dim">
+        価格とニュースは、すべて架空の値（デモ）です。サーバーから応答がないため、間をおいてつなぎ直しています。
+      </p>
+    );
+  }
+  if (relay.access === 'password' && !relay.problem) {
+    return (
+      <p className="mode-guide dim">
+        価格とニュースは、すべて架空の値（デモ）です。<a href="/login">ログイン</a>すると、実データに切り替わります。
+      </p>
+    );
+  }
+  return (
+    <div className="mode-guide">
+      <p className="dim" style={{ margin: 0 }}>
+        価格とニュースは、すべて架空の値（デモ）です。Bloomberg などのデータは個人利用に限られるため、パスワードを設定して自分専用にすると、実データに切り替わります（無料）。
+      </p>
+      {relay.problem && <p style={{ margin: '6px 0 0', color: 'var(--flash)' }}>{relay.problem}</p>}
+      <ol className="setup-steps">
+        <li>
+          <a href={VERCEL_ENV_PAGE} target="_blank" rel="noreferrer noopener">
+            Vercel の環境変数の画面
+          </a>
+          を開く（プロジェクトを聞かれたら、このサイトのものを選ぶ）
+        </li>
+        <li>
+          Name に <code>ATLAS_PASSWORD</code>、Value に自分で決めたパスワード（12 文字以上）を入れて、Save を押す
+        </li>
+        <li>Deployments を開き、いちばん上の行の「…」から Redeploy を押す</li>
+        <li>終わったらこのページを読み込み直し、「ログイン」からパスワードを入れる</li>
+      </ol>
+      <p className="dim" style={{ margin: '6px 0 0' }}>
+        これで Bloomberg のニュースと暗号資産の価格が本物になります。為替・金利・主要指数は、無料の{' '}
+        <a href="https://fred.stlouisfed.org/docs/api/api_key.html" target="_blank" rel="noreferrer noopener">
+          FRED の API キー
+        </a>
+        を <code>FRED_API_KEY</code> という名前で追加すると本物になります。
+      </p>
+      <p className="dim" style={{ margin: '6px 0 0' }}>
+        設定したのにこの案内が出る場合は、Redeploy がまだか、Name のつづりが違っています。
+      </p>
+    </div>
+  );
+}
+
 function summary(info: DataSourcesInfo): string {
   if (info.realData) {
     const sim = ['SIM 表示の銘柄', ...(info.demoNews === false ? [] : ['DEMO 記事']), '経済・決算カレンダー', '財務データ'].join('、');
@@ -54,6 +116,7 @@ export function DataSourcesDialog() {
   const setOpen = useSources((s) => s.setDialogOpen);
   const info = useSources((s) => s.info);
   const load = useSources((s) => s.load);
+  const demoInBrowser = useBackend((s) => s.mode === 'browser' && !s.relay?.signedIn);
 
   useEffect(() => {
     if (!open) return;
@@ -84,9 +147,13 @@ export function DataSourcesDialog() {
           <div className="empty">サーバーからデータソースの情報を取得できません</div>
         ) : (
           <>
-            <p className="dim" style={{ marginTop: 0, lineHeight: 1.7 }}>
-              {summary(info)}
-            </p>
+            {demoInBrowser ? (
+              <BrowserModeGuide />
+            ) : (
+              <p className="dim" style={{ marginTop: 0, lineHeight: 1.7 }}>
+                {summary(info)}
+              </p>
+            )}
             <ul className="src-list">
               {real.map((p) => (
                 <ProviderRow key={p.id} p={p} />

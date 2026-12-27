@@ -1,5 +1,5 @@
 import type { ClientMessage, ServerMessage } from '@atlas/shared';
-import { API_BASE } from './api';
+import { API_BASE } from './base';
 import { getUserId } from './user';
 
 // WebSocket クライアント（仕様書 11.2）

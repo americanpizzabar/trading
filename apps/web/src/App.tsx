@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useBackend } from './lib/backend';
 import { fmtTime } from './lib/format';
 import { useMarket } from './state/market';
 import { useNotifications } from './state/notifications';
@@ -9,6 +10,7 @@ import { ArticleModal } from './components/ArticleModal';
 import { DataSourcesDialog } from './components/DataSourcesDialog';
 import { Clocks } from './components/Clocks';
 import { CommandBar } from './components/CommandBar';
+import { ModeNotice } from './components/ModeNotice';
 import { NotificationCenter, Toasts } from './components/Toasts';
 import { TickerTape } from './components/TickerTape';
 import { SettingsContent } from './panels/SettingsPanel';
@@ -57,7 +59,8 @@ function Header() {
   const status = useMarket((s) => s.status);
   const latency = useMarket((s) => s.latencyMs);
   const unread = useNotifications((s) => s.unread);
-  const statusLabel = status === 'open' ? `接続中${latency != null ? `（${latency}ms）` : ''}` : status === 'connecting' ? '接続しています…' : '切断';
+  const inBrowser = useBackend((s) => s.mode === 'browser');
+  const statusLabel = inBrowser && status === 'open' ? 'この画面の中で計算しています' : status === 'open' ? `接続中${latency != null ? `（${latency}ms）` : ''}` : status === 'connecting' ? '接続しています…' : '切断';
   return (
     <header className="header">
       <Logo />
@@ -92,6 +95,7 @@ function StatusBar() {
   const lastTick = useMarket((s) => s.lastTickAt);
   const real = useRealData();
   const demoNews = useDemoNews();
+  const inBrowser = useBackend((s) => s.mode === 'browser');
   return (
     <footer className="statusbar">
       {real ? (
@@ -105,10 +109,10 @@ function StatusBar() {
           <span className="warn show-sm">デモ（シミュレーション）・投資判断には使用不可</span>
         </>
       )}
-      <span className="hide-sm">AI: {llm ? 'Claude 接続' : '簡易モード（API キー未設定）'}</span>
+      <span className="hide-sm">AI: {llm ? 'Claude 接続' : inBrowser ? '簡易モード' : '簡易モード（API キー未設定）'}</span>
       <span className="hide-sm">配信: {status === 'open' ? 'リアルタイム' : status === 'connecting' ? '再接続中' : '停止'}</span>
       {lastTick > 0 && <span className="hide-sm num">最終更新 {fmtTime(lastTick)}</span>}
-      <span style={{ marginLeft: 'auto' }}>ATLAS Terminal v0.2</span>
+      <span style={{ marginLeft: 'auto' }}>ATLAS Terminal v0.3</span>
     </footer>
   );
 }
@@ -147,6 +151,8 @@ export function App() {
   const motion = useSettings((s) => s.motion);
   const fontSize = useSettings((s) => s.fontSize);
   const mobile = useIsMobile();
+  // 接続先が変わったら、部品を作り直して新しい値を読み込む
+  const generation = useBackend((s) => s.generation);
 
   useEffect(() => {
     applySettingsToDocument(useSettings.getState());
@@ -156,7 +162,8 @@ export function App() {
     <div className="app">
       <Header />
       <TickerTape />
-      {mobile ? <MobileShell /> : <Workspace />}
+      <ModeNotice />
+      {mobile ? <MobileShell key={generation} /> : <Workspace key={generation} />}
       <StatusBar />
       <Toasts />
       <ArticleModal />

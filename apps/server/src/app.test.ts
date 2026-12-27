@@ -3,15 +3,12 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { WebSocket } from 'ws';
-import type { ServerMessage } from '@atlas/shared';
+import { HeuristicEnricher, MarketProvider, runTool, TOOL_DEFS } from '@atlas/engine';
+import { bloombergFeed, fakeFetch, waitFor } from '@atlas/engine/testing';
+import { INSTRUMENTS, type ServerMessage } from '@atlas/shared';
 import { buildApp, createServices, startServices, stopServices, type Services } from './app';
 import { Assistant } from './assistant/assistant';
-import { runTool, TOOL_DEFS } from './assistant/tools';
 import { loadConfig } from './config';
-import { HeuristicEnricher } from './news/enrich';
-import { MarketProvider } from './providers/base';
-import { bloombergFeed, fakeFetch, waitFor } from './providers/testing';
-import { INSTRUMENTS } from '@atlas/shared';
 
 process.env.NODE_ENV = 'test';
 
@@ -224,7 +221,7 @@ describe('Assistant with Claude (mocked client)', () => {
       expect.objectContaining({ id: '7203.T', data: 'simulated' }),
     ]);
     const rule = new Assistant(ctx, enricher, null, 'test-model');
-    const { answer } = rule.ruleBased('ドル円とトヨタは？');
+    const { answer } = await rule.chat([{ role: 'user', content: 'ドル円とトヨタは？' }]);
     expect(answer).toMatch(/\*\*ドル\/円\*\*.*［.*の終値］/);
     expect(answer).toMatch(/\*\*トヨタ自動車\*\*.*［シミュレーション］/);
   });
@@ -360,7 +357,7 @@ describe('Real data mode', () => {
 
       // 利用者自身への簡易応答には使えるが、Claude のツールの結果には含めない
       const ctx = { market: s.market, news: s.newsStore, calendar: s.calendar, analytics: s.analytics, now: () => clock, sourceOf: (id: string) => s.market.sourceOf(id) };
-      const rule = s.assistant.ruleBased('トヨタの状況は？');
+      const rule = await s.assistant.chat([{ role: 'user', content: 'トヨタの状況は？' }]);
       expect(rule.answer).toContain('Toyota Shares Jump on Upbeat Outlook');
       expect(runTool(ctx, 'search_news', { instrument_id: '7203.T' })).toEqual([]);
       expect(JSON.stringify(TOOL_DEFS.map((t) => runTool(ctx, t.name, { instrument_ids: ['7203.T'], query: 'Toyota', direction: 'up' })))).not.toContain('Upbeat Outlook');

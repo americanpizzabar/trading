@@ -25,13 +25,13 @@ describe('access modes', () => {
 
   it('uses real data only when the server is private', () => {
     const real = (env: NodeJS.ProcessEnv) => {
-      const { enabled, blocked } = loadConfig({ ATLAS_REAL_DATA: 'on', ...env }).realData;
-      return { enabled, blocked };
+      const c = loadConfig({ ATLAS_REAL_DATA: 'on', ...env });
+      return { enabled: c.realData.enabled, blocked: c.realDataBlocked };
     };
     expect(real({})).toEqual({ enabled: true, blocked: false });
     expect(real({ HOST: '0.0.0.0', ATLAS_PASSWORD: PASSWORD })).toEqual({ enabled: true, blocked: false });
     expect(real({ HOST: '0.0.0.0' })).toEqual({ enabled: false, blocked: true });
-    expect(loadConfig({ HOST: '0.0.0.0' }).realData).toMatchObject({ enabled: false, blocked: false });
+    expect(loadConfig({ HOST: '0.0.0.0' })).toMatchObject({ realData: { enabled: false }, realDataBlocked: false });
   });
 
   it('does not mix generated articles into real news unless asked', () => {

@@ -19,16 +19,11 @@ import type {
   ScreenerRow,
   WorldMarket,
 } from '@atlas/shared';
+import { currentEngine } from './backend';
+import { API_BASE, apiUrl } from './base';
 import { getUserId } from './user';
 
-/**
- * API サーバーの URL。フロントエンドとサーバーを別の場所に置く場合（例: フロントは Vercel）に
- * ビルド時の環境変数 VITE_ATLAS_API_URL で指定する。未設定なら同じオリジン。
- */
-export const API_BASE = (import.meta.env.VITE_ATLAS_API_URL ?? '').trim().replace(/\/+$/, '');
-
-/** サーバー内のパス（/v1/...）を API サーバーの URL に変換する。外部 URL はそのまま */
-export const apiUrl = (path: string) => (path.startsWith('/v1/') ? `${API_BASE}${path}` : path);
+export { apiUrl };
 
 export class ApiError extends Error {
   constructor(
@@ -39,11 +34,33 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('x-atlas-user', getUserId());
-  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const res = await fetch(apiUrl(path), { ...init, headers });
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'DELETE';
+  body?: unknown;
+}
+
+/** エラー応答の説明（{ error } か { message }） */
+function reasonOf(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const { error, message } = data as { error?: unknown; message?: unknown };
+  const text = error ?? message;
+  return text == null ? null : String(text);
+}
+
+async function request<T>(path: string, { method = 'GET', body }: RequestOptions = {}): Promise<T> {
+  // サーバーがない場所では、画面の中のエンジンが同じ API に答える
+  const engine = await currentEngine();
+  if (engine) {
+    const res = await engine.request(method, path, body);
+    if (res.status >= 400) throw new ApiError(reasonOf(res.body) ?? `HTTP ${res.status}`, res.status);
+    return res.body as T;
+  }
+
+  const res = await fetch(apiUrl(path), {
+    method,
+    headers: { 'x-atlas-user': getUserId(), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   let data: unknown = null;
@@ -57,13 +74,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (!API_BASE) location.assign('/login');
     throw new ApiError(API_BASE ? 'サーバーがパスワードで保護されています。サーバーの URL を直接開いてログインしてください' : 'ログインが必要です', 401);
   }
-  if (!res.ok) {
-    const msg =
-      (data && typeof data === 'object' && ('error' in data || 'message' in data)
-        ? String((data as { error?: unknown; message?: unknown }).error ?? (data as { message?: unknown }).message)
-        : null) ?? `HTTP ${res.status}`;
-    throw new ApiError(msg, res.status);
-  }
+  if (!res.ok) throw new ApiError(reasonOf(data) ?? `HTTP ${res.status}`, res.status);
   return data as T;
 }
 
@@ -84,7 +95,6 @@ export interface NewsQuery {
 }
 
 export const api = {
-  health: () => request<{ ok: boolean; demo: boolean; llm: boolean; connections: number; uptimeSec: number }>('/v1/health'),
   quotes: (ids?: string[]) => request<Quote[]>(`/v1/quotes${qs({ ids: ids?.join(',') })}`),
   bars: (id: string, interval: BarInterval, limit = 500) =>
     request<Bar[]>(`/v1/bars/${encodeURIComponent(id)}${qs({ interval, limit })}`),
@@ -102,14 +112,11 @@ export const api = {
   world: () => request<WorldMarket[]>('/v1/market/world'),
   sentiment: () => request<MarketSentiment>('/v1/market/sentiment'),
   screen: (body: { expression?: string; preset?: string; sort?: { field: keyof ScreenerRow; dir: 'asc' | 'desc' }; limit?: number }) =>
-    request<{ conditions: ScreenerCondition[]; rows: ScreenerRow[] }>('/v1/screener/run', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    request<{ conditions: ScreenerCondition[]; rows: ScreenerRow[] }>('/v1/screener/run', { method: 'POST', body }),
   alerts: () => request<Alert[]>('/v1/alerts'),
   createAlert: (condition: AlertCondition, opts: { repeat?: boolean; note?: string } = {}) =>
-    request<Alert>('/v1/alerts', { method: 'POST', body: JSON.stringify({ condition, ...opts }) }),
+    request<Alert>('/v1/alerts', { method: 'POST', body: { condition, ...opts } }),
   deleteAlert: (id: string) => request<void>(`/v1/alerts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   chat: (messages: AssistantMessage[]) =>
-    request<AssistantResponse>('/v1/assistant/chat', { method: 'POST', body: JSON.stringify({ messages }) }),
+    request<AssistantResponse>('/v1/assistant/chat', { method: 'POST', body: { messages } }),
 };
